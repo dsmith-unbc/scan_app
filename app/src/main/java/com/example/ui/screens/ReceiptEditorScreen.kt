@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -98,6 +99,7 @@ import com.example.data.DistanceUnit
 import com.example.data.FUEL_GRADES
 import com.example.data.FuelUnit
 import com.example.data.GROCERY_CATEGORIES
+import com.example.data.Household
 import com.example.data.KM_PER_MILE
 import com.example.data.Receipt
 import com.example.data.ReceiptLineItem
@@ -105,8 +107,8 @@ import com.example.data.ReceiptSource
 import com.example.data.ReceiptType
 import com.example.data.SaveDestination
 import com.example.data.TARGET_GROUP_PREFIX
+import com.example.data.TARGET_HOUSEHOLD_PREFIX
 import com.example.data.TARGET_PERSONAL
-import com.example.data.TARGET_SHARED
 import com.example.data.VaultGroup
 import com.example.data.Vehicle
 import com.example.data.findNextOdometerReceipt
@@ -115,6 +117,7 @@ import com.example.data.formatCurrency
 import com.example.data.formatDisplayDate
 import com.example.data.formatDistance
 import com.example.data.groupTargetToken
+import com.example.data.householdTargetToken
 import com.example.data.parseGroupIdFromToken
 import com.example.data.resolveSaveDestination
 import com.example.data.roundCurrency
@@ -146,15 +149,16 @@ fun ReceiptEditorScreen(
     vehicles: List<Vehicle>,
     cardProfiles: List<CardProfile>,
     allReceipts: List<Receipt> = emptyList(),
-    householdName: String? = null,
-    isViewingShared: Boolean = false,
+    households: List<Household> = emptyList(),
+    activeHouseholdId: String? = null,
     vaultGroups: List<VaultGroup> = emptyList(),
     defaultTargetsProvider: (ReceiptType) -> Set<String> = { setOf(TARGET_PERSONAL) },
+    onFindLinkedVaultTokens: suspend (Receipt) -> Set<String> = { emptySet() },
     initialImageBytes: ByteArray? = null,
     onLoadStoredImage: suspend (String) -> ByteArray? = { null },
     onCompressPickedImage: (Uri, (ByteArray?) -> Unit) -> Unit = { _, cb -> cb(null) },
     onQuickSaveCard: (CardProfile) -> Unit,
-    onSave: (Receipt, ByteArray?, Boolean, SaveDestination, Boolean) -> Unit,
+    onSave: (Receipt, ByteArray?, Boolean, SaveDestination, Set<String?>) -> Unit,
     onDelete: (String) -> Unit,
     onBack: () -> Unit,
     onMessage: (String) -> Unit
@@ -193,7 +197,19 @@ fun ReceiptEditorScreen(
     }
 
     var receiptType by remember(initialReceipt) { mutableStateOf(initialReceipt.parsedType) }
-    val hasHousehold = !householdName.isNullOrBlank()
+    val validHouseholdIds = remember(households) { households.map { it.id }.toSet() }
+    val isViewingShared = activeHouseholdId != null && activeHouseholdId in validHouseholdIds
+    val hasHouseholds = households.isNotEmpty()
+    val currentScopeToken = remember(activeHouseholdId, isViewingShared) {
+        if (isViewingShared && activeHouseholdId != null) householdTargetToken(activeHouseholdId) else TARGET_PERSONAL
+    }
+    var linkedVaultTokens by remember(initialReceipt.id) { mutableStateOf(setOf(currentScopeToken)) }
+    LaunchedEffect(initialReceipt.id, isNew) {
+        if (!isNew && initialReceipt.id.isNotBlank()) {
+            val found = onFindLinkedVaultTokens(initialReceipt)
+            linkedVaultTokens = if (found.isNotEmpty()) found else setOf(currentScopeToken)
+        }
+    }
     var selectedDestinations by remember(initialReceipt) {
         mutableStateOf(
             if (isNew) {
@@ -206,12 +222,12 @@ fun ReceiptEditorScreen(
                     }
                 }
             } else {
-                setOf(TARGET_SHARED)
+                setOf(householdTargetToken(activeHouseholdId!!))
             }
         )
     }
     var destinationsManuallyChanged by remember(initialReceipt) { mutableStateOf(false) }
-    var alsoCopyToOtherScope by remember(initialReceipt) { mutableStateOf(false) }
+    var additionalCopyTargetScopes by remember(initialReceipt.id) { mutableStateOf<Set<String?>>(emptySet()) }
     var merchantName by remember(initialReceipt) { mutableStateOf(initialReceipt.merchantName) }
     var purchaseDate by remember(initialReceipt) { mutableStateOf(sanitizeIsoDate(initialReceipt.purchaseDate)) }
     var subtotalText by remember(initialReceipt) {
@@ -391,7 +407,7 @@ fun ReceiptEditorScreen(
                 current.vehicleId != (if (initType == ReceiptType.GAS) initialReceipt.vehicleId else "") ||
                 current.lineItems != initialReceipt.lineItems ||
                 (!isViewingShared && current.groupIds.toSet() != initialReceipt.groupIds.toSet()) ||
-                alsoCopyToOtherScope
+                additionalCopyTargetScopes.isNotEmpty()
         }
     }
 
@@ -615,8 +631,8 @@ fun ReceiptEditorScreen(
                     }
                 }
 
-                // Save To Destinations & Personal Sub-Groups
-                if (hasHousehold || vaultGroups.isNotEmpty()) {
+                // Save To Destinations, Auto-Sync & Personal Sub-Groups
+                if (hasHouseholds || vaultGroups.isNotEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -638,7 +654,7 @@ fun ReceiptEditorScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = if (isNew) "Save To (select one or more)" else "Vault & Groups",
+                                    text = if (isNew) "Save To (select one or more)" else "Vault Sync & Groups",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -649,20 +665,26 @@ fun ReceiptEditorScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    if (hasHousehold) {
+                                    households.forEach { hh ->
+                                        val hhToken = householdTargetToken(hh.id)
                                         FilterChip(
-                                            selected = TARGET_SHARED in selectedDestinations,
+                                            selected = hhToken in selectedDestinations,
                                             onClick = {
                                                 destinationsManuallyChanged = true
                                                 val next = selectedDestinations.toMutableSet()
-                                                if (TARGET_SHARED in next && next.size > 1) next.remove(TARGET_SHARED)
-                                                else next.add(TARGET_SHARED)
+                                                if (hhToken in next) {
+                                                    val hasAnotherVault = (TARGET_PERSONAL in next) ||
+                                                        next.any { it.startsWith(TARGET_HOUSEHOLD_PREFIX) && it != hhToken }
+                                                    if (hasAnotherVault) next.remove(hhToken)
+                                                } else {
+                                                    next.add(hhToken)
+                                                }
                                                 selectedDestinations = next
                                             },
                                             leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                            label = { Text(householdName.orEmpty().ifBlank { "Shared Household" }) },
+                                            label = { Text(hh.name.ifBlank { "Shared Household" }) },
                                             shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.testTag("editor_dest_shared_chip")
+                                            modifier = Modifier.testTag("editor_dest_hh_${hh.id}_chip")
                                         )
                                     }
                                     FilterChip(
@@ -670,7 +692,8 @@ fun ReceiptEditorScreen(
                                         onClick = {
                                             destinationsManuallyChanged = true
                                             val next = selectedDestinations.toMutableSet()
-                                            if (TARGET_PERSONAL in next && TARGET_SHARED in next && hasHousehold) {
+                                            val hasAnyHousehold = next.any { it.startsWith(TARGET_HOUSEHOLD_PREFIX) }
+                                            if (TARGET_PERSONAL in next && hasAnyHousehold) {
                                                 next.remove(TARGET_PERSONAL)
                                                 next.removeAll { it.startsWith(TARGET_GROUP_PREFIX) }
                                             } else {
@@ -712,7 +735,37 @@ fun ReceiptEditorScreen(
                                     }
                                 }
                             } else {
-                                // Editing existing receipt
+                                // Show all vaults already synced with this receipt
+                                val syncedVaultLabels = buildList {
+                                    if (TARGET_PERSONAL in linkedVaultTokens) add("Personal Vault")
+                                    households.forEach { hh ->
+                                        if (householdTargetToken(hh.id) in linkedVaultTokens) add(hh.name)
+                                    }
+                                }
+                                if (syncedVaultLabels.isNotEmpty()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (syncedVaultLabels.size > 1) {
+                                                "Auto-syncing edits & photos across: ${syncedVaultLabels.joinToString(", ")}"
+                                            } else {
+                                                "Saved in: ${syncedVaultLabels.first()}"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                // Personal Sub-Groups
                                 if (!isViewingShared && vaultGroups.isNotEmpty()) {
                                     Text(
                                         text = "Personal Sub-Groups",
@@ -746,26 +799,50 @@ fun ReceiptEditorScreen(
                                         }
                                     }
                                 }
-                                if (hasHousehold) {
-                                    FilterChip(
-                                        selected = alsoCopyToOtherScope,
-                                        onClick = { alsoCopyToOtherScope = !alsoCopyToOtherScope },
-                                        leadingIcon = {
-                                            Icon(
-                                                if (isViewingShared) Icons.Rounded.Lock else Icons.Rounded.Groups,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                if (isViewingShared) "Also save copy to Personal Vault"
-                                                else "Also copy to \"${householdName.orEmpty().ifBlank { "Shared" }}\""
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.testTag("editor_cross_copy_chip")
+
+                                // Allow linking to additional vaults that don't already have this receipt
+                                val unlinkedScopes = buildList<Pair<String?, String>> {
+                                    if (isViewingShared && TARGET_PERSONAL !in linkedVaultTokens) {
+                                        add(null to "Personal Vault")
+                                    }
+                                    households.forEach { hh ->
+                                        if (hh.id != activeHouseholdId && householdTargetToken(hh.id) !in linkedVaultTokens) {
+                                            add(hh.id to hh.name)
+                                        }
+                                    }
+                                }
+                                if (unlinkedScopes.isNotEmpty()) {
+                                    Text(
+                                        text = "Also copy & link to",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        unlinkedScopes.forEach { (scopeHhId, label) ->
+                                            val isSelected = scopeHhId in additionalCopyTargetScopes
+                                            FilterChip(
+                                                selected = isSelected,
+                                                onClick = {
+                                                    val next = additionalCopyTargetScopes.toMutableSet()
+                                                    if (isSelected) next.remove(scopeHhId) else next.add(scopeHhId)
+                                                    additionalCopyTargetScopes = next
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        if (scopeHhId == null) Icons.Rounded.Lock else Icons.Rounded.Groups,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                },
+                                                label = { Text(label) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.testTag("editor_cross_copy_${scopeHhId ?: "personal"}")
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1616,11 +1693,11 @@ fun ReceiptEditorScreen(
                                 else -> {
                                     validationError = null
                                     val resolvedDest = resolveSaveDestination(
-                                        selectedDestinations,
-                                        hasHousehold = hasHousehold,
-                                        fallbackShared = isViewingShared
+                                        tokens = selectedDestinations,
+                                        validHouseholdIds = validHouseholdIds,
+                                        activeHouseholdId = activeHouseholdId
                                     )
-                                    onSave(candidate, pendingNewImageBytes, imageRemoved, resolvedDest, alsoCopyToOtherScope)
+                                    onSave(candidate, pendingNewImageBytes, imageRemoved, resolvedDest, additionalCopyTargetScopes)
                                 }
                             }
                         },

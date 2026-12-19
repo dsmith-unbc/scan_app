@@ -222,6 +222,7 @@ fun generateInviteCode(length: Int = 8): String =
 const val TARGET_SHARED = "SHARED"
 const val TARGET_PERSONAL = "PERSONAL"
 const val TARGET_GROUP_PREFIX = "GROUP:"
+const val TARGET_HOUSEHOLD_PREFIX = "HOUSEHOLD:"
 
 val VAULT_GROUP_COLORS = listOf("EMERALD", "AMBER", "BLUE", "ROSE", "VIOLET", "SLATE")
 
@@ -229,6 +230,11 @@ fun groupTargetToken(groupId: String): String = "$TARGET_GROUP_PREFIX$groupId"
 
 fun parseGroupIdFromToken(token: String): String? =
     if (token.startsWith(TARGET_GROUP_PREFIX)) token.removePrefix(TARGET_GROUP_PREFIX).takeIf { it.isNotBlank() } else null
+
+fun householdTargetToken(householdId: String): String = "$TARGET_HOUSEHOLD_PREFIX$householdId"
+
+fun parseHouseholdIdFromToken(token: String): String? =
+    if (token.startsWith(TARGET_HOUSEHOLD_PREFIX)) token.removePrefix(TARGET_HOUSEHOLD_PREFIX).takeIf { it.isNotBlank() } else null
 
 @Keep
 @IgnoreExtraProperties
@@ -265,18 +271,32 @@ data class UserPreferences(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun targetsForType(type: ReceiptType, hasHousehold: Boolean, validGroupIds: Set<String>): Set<String> {
+    fun targetsForType(
+        type: ReceiptType,
+        validHouseholdIds: Set<String>,
+        fallbackHouseholdId: String?,
+        validGroupIds: Set<String>
+    ): Set<String> {
         val raw = when (type) {
             ReceiptType.GAS -> defaultGasTargets
             ReceiptType.GROCERY -> defaultGroceryTargets
             ReceiptType.TRANSIT -> defaultTransitTargets
         }
-        val cleaned = raw.filter { token ->
+        val cleaned = raw.mapNotNull { token ->
             when {
-                token == TARGET_SHARED -> hasHousehold
-                token == TARGET_PERSONAL -> true
-                token.startsWith(TARGET_GROUP_PREFIX) -> parseGroupIdFromToken(token) in validGroupIds
-                else -> false
+                token == TARGET_SHARED -> fallbackHouseholdId
+                    ?.takeIf { it in validHouseholdIds }
+                    ?.let { householdTargetToken(it) }
+                    ?: validHouseholdIds.firstOrNull()?.let { householdTargetToken(it) }
+                token.startsWith(TARGET_HOUSEHOLD_PREFIX) -> {
+                    val hhId = parseHouseholdIdFromToken(token)
+                    if (hhId != null && hhId in validHouseholdIds) token else null
+                }
+                token == TARGET_PERSONAL -> TARGET_PERSONAL
+                token.startsWith(TARGET_GROUP_PREFIX) -> {
+                    if (parseGroupIdFromToken(token) in validGroupIds) token else null
+                }
+                else -> null
             }
         }.toMutableSet()
         // Selecting any personal sub-group automatically includes Personal Vault
@@ -287,22 +307,38 @@ data class UserPreferences(
     }
 }
 
-/** Resolves selected destination tokens into concrete save flags + personal group IDs. */
+/** Resolves selected destination tokens into concrete multi-household & personal save flags. */
 data class SaveDestination(
-    val saveToShared: Boolean,
+    val householdIds: List<String>,
     val saveToPersonal: Boolean,
     val personalGroupIds: List<String>
 )
 
-fun resolveSaveDestination(tokens: Set<String>, hasHousehold: Boolean, fallbackShared: Boolean): SaveDestination {
+fun resolveSaveDestination(
+    tokens: Set<String>,
+    validHouseholdIds: Set<String>,
+    activeHouseholdId: String?
+): SaveDestination {
     val groupIds = tokens.mapNotNull { parseGroupIdFromToken(it) }.distinct().take(20)
-    val toShared = hasHousehold && (TARGET_SHARED in tokens)
+    val hhIds = buildList {
+        tokens.forEach { token ->
+            val parsed = parseHouseholdIdFromToken(token)
+            if (parsed != null && parsed in validHouseholdIds) {
+                add(parsed)
+            } else if (token == TARGET_SHARED) {
+                val fallback = activeHouseholdId?.takeIf { it in validHouseholdIds }
+                    ?: validHouseholdIds.firstOrNull()
+                if (fallback != null) add(fallback)
+            }
+        }
+    }.distinct()
     val toPersonal = (TARGET_PERSONAL in tokens) || groupIds.isNotEmpty()
-    return if (!toShared && !toPersonal) {
-        if (hasHousehold && fallbackShared) SaveDestination(true, false, emptyList())
-        else SaveDestination(false, true, emptyList())
+    return if (hhIds.isEmpty() && !toPersonal) {
+        val fallbackHh = activeHouseholdId?.takeIf { it in validHouseholdIds }
+        if (fallbackHh != null) SaveDestination(listOf(fallbackHh), false, emptyList())
+        else SaveDestination(emptyList(), true, emptyList())
     } else {
-        SaveDestination(toShared, toPersonal, if (toPersonal) groupIds else emptyList())
+        SaveDestination(hhIds, toPersonal, if (toPersonal) groupIds else emptyList())
     }
 }
 

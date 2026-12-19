@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsTransit
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingBasket
@@ -75,6 +76,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.Household
 import com.example.data.Receipt
 import com.example.data.ReceiptSource
 import com.example.data.ReceiptType
@@ -122,7 +124,10 @@ fun LedgerScreen(
     onOpenHousehold: () -> Unit,
     onOpenAbout: () -> Unit,
     onSignOut: () -> Unit,
-    activeHouseholdName: String? = null,
+    households: List<Household> = emptyList(),
+    selectedVaultId: String? = null,
+    onSelectVault: (String?) -> Unit = {},
+    isPreviewMode: Boolean = false,
     vaultGroups: List<VaultGroup> = emptyList(),
     selectedGroupId: String? = null,
     onSelectGroupId: (String?) -> Unit = {},
@@ -130,6 +135,9 @@ fun LedgerScreen(
     modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val activeHousehold = remember(households, selectedVaultId) {
+        selectedVaultId?.let { id -> households.firstOrNull { it.id == id } }
+    }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         when (uiState) {
@@ -163,7 +171,7 @@ fun LedgerScreen(
 
             is LedgerUiState.Success -> {
                 val allReceipts = uiState.receipts
-                val activeGroupFilter = if (activeHouseholdName.isNullOrBlank()) selectedGroupId else null
+                val activeGroupFilter = if (activeHousehold == null) selectedGroupId else null
                 val filtered = remember(allReceipts, selectedFilter, searchQuery, gasSortMode, grocerySortMode, transitSortMode, activeGroupFilter) {
                     filterAndSort(allReceipts, selectedFilter, searchQuery, gasSortMode, grocerySortMode, activeGroupFilter, transitSortMode)
                 }
@@ -235,7 +243,7 @@ fun LedgerScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall)
-                                        if (!activeHouseholdName.isNullOrBlank()) {
+                                        if (activeHousehold != null) {
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
                                                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -263,10 +271,10 @@ fun LedgerScreen(
                                             }
                                         }
                                     }
-                                    val sub = if (!activeHouseholdName.isNullOrBlank()) {
-                                        "${allReceipts.size} stored • $activeHouseholdName"
+                                    val sub = if (activeHousehold != null) {
+                                        "${allReceipts.size} stored • ${activeHousehold.name}"
                                     } else {
-                                        "${allReceipts.size} stored ${if (allReceipts.size == 1) "receipt" else "receipts"}"
+                                        "${allReceipts.size} stored • Personal Vault"
                                     }
                                     Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
@@ -279,10 +287,60 @@ fun LedgerScreen(
                                     if (!userEmail.isNullOrBlank()) {
                                         DropdownMenuItem(text = { Text(userEmail, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = {}, enabled = false)
                                     }
-                                    DropdownMenuItem(leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null) }, text = { Text("Vaults & Household") }, onClick = { menuExpanded = false; onOpenHousehold() })
+                                    DropdownMenuItem(leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null) }, text = { Text("Vaults & Households") }, onClick = { menuExpanded = false; onOpenHousehold() })
                                     DropdownMenuItem(leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) }, text = { Text("About SnapLedger") }, onClick = { menuExpanded = false; onOpenAbout() })
                                     DropdownMenuItem(leadingIcon = { Icon(Icons.Rounded.Logout, contentDescription = null) }, text = { Text(if (userEmail == "Preview Mode") "Sign in with Google" else "Sign out") }, onClick = { menuExpanded = false; onSignOut() })
                                 }
+                            }
+                        }
+                    }
+
+                    // Direct Vault Switcher on Main Ledger
+                    if (!isPreviewMode) {
+                        item(key = "vault_switcher") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilterChip(
+                                    selected = activeHousehold == null,
+                                    onClick = { onSelectVault(null) },
+                                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Personal Vault", maxLines = 1) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    ),
+                                    modifier = Modifier.testTag("ledger_vault_chip_personal")
+                                )
+                                households.forEach { hh ->
+                                    FilterChip(
+                                        selected = activeHousehold?.id == hh.id,
+                                        onClick = { onSelectVault(hh.id) },
+                                        leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        label = { Text(hh.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        ),
+                                        modifier = Modifier.testTag("ledger_vault_chip_${hh.id}")
+                                    )
+                                }
+                                FilterChip(
+                                    selected = false,
+                                    onClick = onOpenHousehold,
+                                    leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text(if (households.isEmpty()) "Add Household" else "Manage", maxLines = 1) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("ledger_vault_manage_chip")
+                                )
                             }
                         }
                     }
@@ -350,7 +408,7 @@ fun LedgerScreen(
                                 }
 
                                 // Personal Sub-Group filter chips (Personal Vault mode)
-                                if (activeHouseholdName.isNullOrBlank() && vaultGroups.isNotEmpty()) {
+                                if (activeHousehold == null && vaultGroups.isNotEmpty()) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -12,11 +12,12 @@ import com.example.data.Receipt
 import com.example.data.ReceiptRepository
 import com.example.data.ReceiptType
 import com.example.data.SaveDestination
+import com.example.data.TARGET_HOUSEHOLD_PREFIX
 import com.example.data.TARGET_PERSONAL
-import com.example.data.TARGET_SHARED
 import com.example.data.UserPreferences
 import com.example.data.VaultGroup
 import com.example.data.Vehicle
+import com.example.data.householdTargetToken
 import com.example.data.resolveSaveDestination
 import com.example.data.sanitizeCardLast4
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -121,26 +122,54 @@ class SnapLedgerViewModel(
     private val previewPrefs = MutableStateFlow(UserPreferences(userId = "preview"))
     private val previewImages = mutableMapOf<String, ByteArray>()
 
-    val activeHousehold: StateFlow<Household?> = (
-        if (isPreviewMode || repository == null) flowOf<Household?>(null)
-        else repository.observeHousehold(userId)
+    private val _selectedVaultId = MutableStateFlow<String?>(null)
+    private var hasUserSelectedVault = false
+
+    val households: StateFlow<List<Household>> = (
+        if (isPreviewMode || repository == null) flowOf(emptyList())
+        else repository.observeHouseholds(userId)
     )
+        .map { list ->
+            if (!hasUserSelectedVault && _selectedVaultId.value == null && list.isNotEmpty()) {
+                _selectedVaultId.value = list.first().id
+            } else if (_selectedVaultId.value != null && list.none { it.id == _selectedVaultId.value }) {
+                _selectedVaultId.value = list.firstOrNull()?.id
+            }
+            list
+        }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
                 .firstOrNull()
             if (firestoreError == null && error is CancellationException) throw error
-            Log.e(TAG, "Failed to observe household", error)
-            emit(null)
+            Log.e(TAG, "Failed to observe households", error)
+            emit(emptyList())
         }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyList()
+        )
+
+    private val activeHouseholdIdFlow: StateFlow<String?> = combine(households, _selectedVaultId) { list, selId ->
+        if (selId != null && list.any { it.id == selId }) selId else null
+    }
+        .distinctUntilChanged()
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),
             initialValue = null
         )
 
-    private val _useSharedMode = MutableStateFlow(true)
-    val useSharedMode: StateFlow<Boolean> = _useSharedMode.asStateFlow()
+    val selectedVaultId: StateFlow<String?> = activeHouseholdIdFlow
+
+    val activeHousehold: StateFlow<Household?> = combine(households, activeHouseholdIdFlow) { list, activeId ->
+        activeId?.let { id -> list.firstOrNull { it.id == id } }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = null
+    )
 
     private val _householdBusy = MutableStateFlow(false)
     val householdBusy: StateFlow<Boolean> = _householdBusy.asStateFlow()
@@ -148,12 +177,7 @@ class SnapLedgerViewModel(
     private val _householdError = MutableStateFlow<String?>(null)
     val householdError: StateFlow<String?> = _householdError.asStateFlow()
 
-    private val activeHouseholdIdFlow = combine(activeHousehold, _useSharedMode) { hh, shared ->
-        if (shared && hh != null && hh.id.isNotBlank()) hh.id else null
-    }.distinctUntilChanged()
-
-    private fun currentHouseholdId(): String? =
-        if (_useSharedMode.value) activeHousehold.value?.id?.takeIf { it.isNotBlank() } else null
+    private fun currentHouseholdId(): String? = activeHousehold.value?.id?.takeIf { it.isNotBlank() }
 
     val receiptsState: StateFlow<LedgerUiState> = (
         if (isPreviewMode || repository == null) {
@@ -315,12 +339,17 @@ class SnapLedgerViewModel(
     }
 
     fun defaultTargetsFor(type: ReceiptType): Set<String> {
-        val hh = activeHousehold.value
-        val hasHousehold = hh != null && hh.id.isNotBlank()
+        val validHhIds = households.value.map { it.id }.toSet()
+        val currentHhId = currentHouseholdId()
         val validGroups = vaultGroups.value.map { it.id }.toSet()
-        val configured = userPreferences.value.targetsForType(type, hasHousehold, validGroups)
+        val configured = userPreferences.value.targetsForType(
+            type = type,
+            validHouseholdIds = validHhIds,
+            fallbackHouseholdId = currentHhId,
+            validGroupIds = validGroups
+        )
         if (configured.isNotEmpty()) return configured
-        return if (hasHousehold && _useSharedMode.value) setOf(TARGET_SHARED) else setOf(TARGET_PERSONAL)
+        return if (currentHhId != null) setOf(householdTargetToken(currentHhId)) else setOf(TARGET_PERSONAL)
     }
 
     fun resetScanState() {
@@ -399,8 +428,9 @@ class SnapLedgerViewModel(
         }
     }
 
-    fun setSharedMode(enabled: Boolean) {
-        _useSharedMode.value = enabled
+    fun selectVault(householdId: String?) {
+        hasUserSelectedVault = true
+        _selectedVaultId.value = householdId?.takeIf { it.isNotBlank() }
     }
 
     fun clearHouseholdError() {
@@ -418,9 +448,10 @@ class SnapLedgerViewModel(
             _householdError.value = null
             val res = repo.createHousehold(name, ownerEmail)
             _householdBusy.value = false
-            res.onSuccess {
-                _useSharedMode.value = true
-                _messages.tryEmit("Shared household created! Share the invite code.")
+            res.onSuccess { created ->
+                hasUserSelectedVault = true
+                _selectedVaultId.value = created.id
+                _messages.tryEmit("Shared household \"${created.name}\" created!")
             }.onFailure { err ->
                 _householdError.value = err.localizedMessage ?: "Could not create household."
             }
@@ -438,8 +469,9 @@ class SnapLedgerViewModel(
             _householdError.value = null
             val res = repo.joinHouseholdByCode(code, userEmail)
             _householdBusy.value = false
-            res.onSuccess { hhName ->
-                _useSharedMode.value = true
+            res.onSuccess { (hhId, hhName) ->
+                hasUserSelectedVault = true
+                _selectedVaultId.value = hhId
                 _messages.tryEmit("Joined \"$hhName\" — syncing live!")
             }.onFailure { err ->
                 _householdError.value = err.localizedMessage ?: "Could not join household."
@@ -447,43 +479,41 @@ class SnapLedgerViewModel(
         }
     }
 
-    fun regenerateHouseholdInvite() {
+    fun regenerateHouseholdInvite(household: Household) {
         val repo = repository
         if (isPreviewMode || repo == null) {
             _householdError.value = "Sign in with Google to use Shared Household sync."
             return
         }
-        val hh = activeHousehold.value ?: return
         viewModelScope.launch {
             _householdBusy.value = true
             _householdError.value = null
-            val res = repo.regenerateInviteCode(hh.id, hh.inviteCode, hh.name)
+            val res = repo.regenerateInviteCode(household.id, household.inviteCode, household.name)
             _householdBusy.value = false
             res.onSuccess {
-                _messages.tryEmit("Invite code regenerated")
+                _messages.tryEmit("Invite code regenerated for \"${household.name}\"")
             }.onFailure { err ->
                 _householdError.value = err.localizedMessage ?: "Could not regenerate invite code."
             }
         }
     }
 
-    fun copyPersonalToHousehold(onResult: (String) -> Unit = {}) {
+    fun copyPersonalToHousehold(household: Household, onResult: (String) -> Unit = {}) {
         val repo = repository
         if (isPreviewMode || repo == null) {
             _householdError.value = "Sign in with Google to sync with a Shared Household."
             return
         }
-        val hh = activeHousehold.value ?: return
         viewModelScope.launch {
             _householdBusy.value = true
             _householdError.value = null
-            val res = repo.copyPersonalDataToHousehold(hh.id)
+            val res = repo.copyPersonalDataToHousehold(household.id)
             _householdBusy.value = false
             res.onSuccess { count ->
                 val msg = if (count == 0) {
-                    "Everything from your personal ledger is already in \"${hh.name}\"."
+                    "Everything from your personal ledger is already in \"${household.name}\"."
                 } else {
-                    "Copied $count item${if (count == 1) "" else "s"} (with photos) to \"${hh.name}\"."
+                    "Synced $count item${if (count == 1) "" else "s"} (with photos) to \"${household.name}\"."
                 }
                 _messages.tryEmit(msg)
                 onResult(msg)
@@ -493,23 +523,22 @@ class SnapLedgerViewModel(
         }
     }
 
-    fun copyHouseholdToPersonal(onResult: (String) -> Unit = {}) {
+    fun copyHouseholdToPersonal(household: Household, onResult: (String) -> Unit = {}) {
         val repo = repository
         if (isPreviewMode || repo == null) {
             _householdError.value = "Sign in with Google to sync with a Shared Household."
             return
         }
-        val hh = activeHousehold.value ?: return
         viewModelScope.launch {
             _householdBusy.value = true
             _householdError.value = null
-            val res = repo.copyHouseholdDataToPersonal(hh.id)
+            val res = repo.copyHouseholdDataToPersonal(household.id)
             _householdBusy.value = false
             res.onSuccess { count ->
                 val msg = if (count == 0) {
-                    "Everything from \"${hh.name}\" is already in your Personal Vault."
+                    "Everything from \"${household.name}\" is already in your Personal Vault."
                 } else {
-                    "Copied $count item${if (count == 1) "" else "s"} (with photos) to your Personal Vault."
+                    "Synced $count item${if (count == 1) "" else "s"} (with photos) to your Personal Vault."
                 }
                 _messages.tryEmit(msg)
                 onResult(msg)
@@ -597,26 +626,40 @@ class SnapLedgerViewModel(
         }
     }
 
-    fun leaveOrDeleteHousehold(onDone: () -> Unit = {}) {
+    fun leaveOrDeleteHousehold(household: Household, onDone: () -> Unit = {}) {
         val repo = repository
         if (isPreviewMode || repo == null) {
             _householdError.value = "Sign in with Google to use Shared Household sync."
             return
         }
-        val hh = activeHousehold.value ?: return
         viewModelScope.launch {
             _householdBusy.value = true
             _householdError.value = null
-            val res = repo.leaveOrDeleteHousehold(hh)
+            val res = repo.leaveOrDeleteHousehold(household)
             _householdBusy.value = false
             res.onSuccess {
-                _useSharedMode.value = false
-                _messages.tryEmit(if (hh.ownerUid == userId) "Household disbanded" else "Left \"${hh.name}\"")
+                if (_selectedVaultId.value == household.id) {
+                    hasUserSelectedVault = true
+                    _selectedVaultId.value = households.value.firstOrNull { it.id != household.id }?.id
+                }
+                _messages.tryEmit(if (household.ownerUid == userId) "\"${household.name}\" disbanded" else "Left \"${household.name}\"")
                 onDone()
             }.onFailure { err ->
                 _householdError.value = err.localizedMessage ?: "Could not update household."
             }
         }
+    }
+
+    suspend fun findLinkedVaultTokens(receipt: Receipt): Set<String> {
+        val repo = repository
+        if (isPreviewMode || repo == null || receipt.id.isBlank()) {
+            return if (receipt.id.isBlank()) emptySet() else setOf(TARGET_PERSONAL)
+        }
+        val allHhIds = households.value.map { it.id }
+        val scopes = repo.findVaultsContainingReceipt(receipt, allHhIds).getOrNull() ?: emptySet()
+        return scopes.map { hhId ->
+            if (hhId == null) TARGET_PERSONAL else householdTargetToken(hhId)
+        }.toSet()
     }
 
     suspend fun loadReceiptImage(receiptId: String): ByteArray? {
@@ -729,16 +772,18 @@ class SnapLedgerViewModel(
         newImageBytes: ByteArray?,
         removeImage: Boolean,
         saveDestination: SaveDestination? = null,
+        additionalCopyScopes: Set<String?> = emptySet(),
         onSaved: () -> Unit
     ) {
         val existingItem = _batchItems.value.firstOrNull { it.localId == localId }
         val isNewDoc = receipt.id.isBlank()
         val hhId = currentHouseholdId()
-        val activeHouseholdId = activeHousehold.value?.id?.takeIf { it.isNotBlank() }
+        val allHhIds = households.value.map { it.id }
+        val validHhSet = allHhIds.toSet()
         val dest = saveDestination ?: resolveSaveDestination(
             defaultTargetsFor(receipt.parsedType),
-            hasHousehold = activeHouseholdId != null,
-            fallbackShared = _useSharedMode.value
+            validHouseholdIds = validHhSet,
+            activeHouseholdId = hhId
         )
         val repo = repository
         if (isPreviewMode || repo == null) {
@@ -780,18 +825,41 @@ class SnapLedgerViewModel(
         }
         viewModelScope.launch {
             _isSaving.value = true
-            val result = if (isNewDoc) {
+            var syncedSiblings = 0
+            val result: Result<String> = if (isNewDoc) {
                 val imgToSave = if (removeImage) null else (newImageBytes ?: existingItem?.imageBytes)
                 repo.addReceiptToDestinations(
                     receipt = receipt,
                     imageBytes = imgToSave,
                     destination = dest,
-                    householdId = activeHouseholdId,
                     sourceVehicleScopeHouseholdId = hhId
                 )
             } else {
-                repo.updateReceipt(receipt, newImageBytes = newImageBytes, removeImage = removeImage, householdId = hhId)
-                    .map { receipt.id }
+                val updatedReceipt = if (hhId == null) receipt.copy(groupIds = dest.personalGroupIds) else receipt
+                val updateRes = repo.updateReceipt(
+                    receipt = updatedReceipt,
+                    newImageBytes = newImageBytes,
+                    removeImage = removeImage,
+                    householdId = hhId,
+                    allHouseholdIds = allHhIds
+                )
+                syncedSiblings = updateRes.getOrNull() ?: 0
+                if (updateRes.isSuccess && additionalCopyScopes.isNotEmpty()) {
+                    val imgBytesForCopy = if (removeImage) null else (newImageBytes ?: existingItem?.imageBytes)
+                    val receiptForCopy = updatedReceipt.copy(
+                        hasImage = if (removeImage) false else (imgBytesForCopy != null || updatedReceipt.hasImage)
+                    )
+                    for (targetHh in additionalCopyScopes.filter { it != hhId }) {
+                        repo.copyExistingReceiptToScope(
+                            receipt = receiptForCopy,
+                            imageBytes = imgBytesForCopy,
+                            targetHouseholdId = targetHh,
+                            sourceHouseholdId = hhId,
+                            personalGroupIds = if (targetHh == null && dest.personalGroupIds.isNotEmpty()) dest.personalGroupIds else null
+                        )
+                    }
+                }
+                updateRes.map { receipt.id }
             }
             _isSaving.value = false
             result.onSuccess { docId ->
@@ -814,7 +882,12 @@ class SnapLedgerViewModel(
                         )
                     } else item
                 }
-                _messages.tryEmit(if (isNewDoc) describeSaveResult(dest, activeHouseholdId != null) else "Batch receipt updated")
+                val msg = when {
+                    isNewDoc -> describeSaveResult(dest)
+                    syncedSiblings > 0 -> "Updated & auto-synced across ${syncedSiblings + 1} vaults"
+                    else -> "Batch receipt updated"
+                }
+                _messages.tryEmit(msg)
                 onSaved()
             }.onFailure { err ->
                 _messages.tryEmit(err.localizedMessage ?: "Could not save receipt")
@@ -831,7 +904,8 @@ class SnapLedgerViewModel(
         }
         if (ready.isEmpty()) return
         val hhId = currentHouseholdId()
-        val activeHouseholdId = activeHousehold.value?.id?.takeIf { it.isNotBlank() }
+        val allHhIds = households.value.map { it.id }
+        val validHhSet = allHhIds.toSet()
         val repo = repository
         if (isPreviewMode || repo == null) {
             var saved = 0
@@ -839,8 +913,8 @@ class SnapLedgerViewModel(
                 val rec = item.receipt ?: continue
                 val dest = resolveSaveDestination(
                     defaultTargetsFor(rec.parsedType),
-                    hasHousehold = false,
-                    fallbackShared = false
+                    validHouseholdIds = emptySet(),
+                    activeHouseholdId = null
                 )
                 val docId = if (rec.id.isBlank()) "preview_rcpt_${UUID.randomUUID().toString().take(8)}" else rec.id
                 if (item.imageBytes != null) previewImages[docId] = item.imageBytes
@@ -871,19 +945,23 @@ class SnapLedgerViewModel(
                 val rec = item.receipt ?: continue
                 val dest = resolveSaveDestination(
                     defaultTargetsFor(rec.parsedType),
-                    hasHousehold = activeHouseholdId != null,
-                    fallbackShared = _useSharedMode.value
+                    validHouseholdIds = validHhSet,
+                    activeHouseholdId = hhId
                 )
                 val res = if (rec.id.isBlank()) {
                     repo.addReceiptToDestinations(
                         receipt = rec,
                         imageBytes = item.imageBytes,
                         destination = dest,
-                        householdId = activeHouseholdId,
                         sourceVehicleScopeHouseholdId = hhId
                     )
                 } else {
-                    repo.updateReceipt(rec, newImageBytes = item.imageBytes, householdId = hhId).map { rec.id }
+                    repo.updateReceipt(
+                        receipt = rec,
+                        newImageBytes = item.imageBytes,
+                        householdId = hhId,
+                        allHouseholdIds = allHhIds
+                    ).map { rec.id }
                 }
                 res.onSuccess { docId ->
                     saved++
@@ -909,11 +987,18 @@ class SnapLedgerViewModel(
         }
     }
 
-    private fun describeSaveResult(dest: SaveDestination, hasHousehold: Boolean): String = when {
-        dest.saveToShared && hasHousehold && dest.saveToPersonal -> "Saved to Shared & Personal"
-        dest.saveToShared && hasHousehold -> "Saved to Shared Household"
-        dest.personalGroupIds.isNotEmpty() -> "Saved to Personal (${dest.personalGroupIds.size} group${if (dest.personalGroupIds.size == 1) "" else "s"})"
-        else -> "Saved to Personal Vault"
+    private fun describeSaveResult(dest: SaveDestination): String {
+        val hhCount = dest.householdIds.size
+        return when {
+            hhCount > 0 && dest.saveToPersonal -> "Saved to Personal & $hhCount household${if (hhCount == 1) "" else "s"}"
+            hhCount > 1 -> "Saved to $hhCount Shared Households"
+            hhCount == 1 -> {
+                val name = households.value.firstOrNull { it.id == dest.householdIds.first() }?.name
+                if (!name.isNullOrBlank()) "Saved to \"$name\"" else "Saved to Shared Household"
+            }
+            dest.personalGroupIds.isNotEmpty() -> "Saved to Personal (${dest.personalGroupIds.size} group${if (dest.personalGroupIds.size == 1) "" else "s"})"
+            else -> "Saved to Personal Vault"
+        }
     }
 
     fun analyzeReceiptText(
@@ -964,15 +1049,16 @@ class SnapLedgerViewModel(
         newImageBytes: ByteArray? = null,
         removeImage: Boolean = false,
         saveDestination: SaveDestination? = null,
-        alsoCopyToOtherScope: Boolean = false,
+        additionalCopyScopes: Set<String?> = emptySet(),
         onSaved: () -> Unit
     ) {
         val hhId = currentHouseholdId()
-        val activeHouseholdId = activeHousehold.value?.id?.takeIf { it.isNotBlank() }
+        val allHhIds = households.value.map { it.id }
+        val validHhSet = allHhIds.toSet()
         val dest = saveDestination ?: resolveSaveDestination(
             defaultTargetsFor(receipt.parsedType),
-            hasHousehold = activeHouseholdId != null,
-            fallbackShared = _useSharedMode.value
+            validHouseholdIds = validHhSet,
+            activeHouseholdId = hhId
         )
         val repo = repository
         if (isPreviewMode || repo == null) {
@@ -999,12 +1085,13 @@ class SnapLedgerViewModel(
         }
         viewModelScope.launch {
             _isSaving.value = true
-            val result = if (isNew || receipt.id.isBlank()) {
+            var syncedSiblings = 0
+            var copiedExtraCount = 0
+            val result: Result<Unit> = if (isNew || receipt.id.isBlank()) {
                 repo.addReceiptToDestinations(
                     receipt = receipt,
                     imageBytes = if (removeImage) null else newImageBytes,
                     destination = dest,
-                    householdId = activeHouseholdId,
                     sourceVehicleScopeHouseholdId = hhId
                 ).map { Unit }
             } else {
@@ -1014,29 +1101,36 @@ class SnapLedgerViewModel(
                     receipt
                 }
                 val updateRes = repo.updateReceipt(
-                    updatedReceipt,
+                    receipt = updatedReceipt,
                     newImageBytes = newImageBytes,
                     removeImage = removeImage,
-                    householdId = hhId
+                    householdId = hhId,
+                    allHouseholdIds = allHhIds
                 )
-                if (updateRes.isSuccess && alsoCopyToOtherScope && activeHouseholdId != null) {
-                    val targetHhId = if (hhId == null) activeHouseholdId else null
-                    repo.copyExistingReceiptToScope(
-                        receipt = updatedReceipt,
-                        imageBytes = if (removeImage) null else newImageBytes,
-                        targetHouseholdId = targetHhId,
-                        sourceHouseholdId = hhId,
-                        personalGroupIds = if (targetHhId == null) dest.personalGroupIds else emptyList()
+                syncedSiblings = updateRes.getOrNull() ?: 0
+                if (updateRes.isSuccess && additionalCopyScopes.isNotEmpty()) {
+                    val receiptForCopy = updatedReceipt.copy(
+                        hasImage = if (removeImage) false else (newImageBytes != null || updatedReceipt.hasImage)
                     )
+                    for (targetHhId in additionalCopyScopes.filter { it != hhId }) {
+                        val copyRes = repo.copyExistingReceiptToScope(
+                            receipt = receiptForCopy,
+                            imageBytes = if (removeImage) null else newImageBytes,
+                            targetHouseholdId = targetHhId,
+                            sourceHouseholdId = hhId,
+                            personalGroupIds = if (targetHhId == null && dest.personalGroupIds.isNotEmpty()) dest.personalGroupIds else null
+                        )
+                        if (copyRes.isSuccess) copiedExtraCount++
+                    }
                 }
-                updateRes
+                updateRes.map { Unit }
             }
             _isSaving.value = false
             result.onSuccess {
+                val totalSyncedOther = syncedSiblings + copiedExtraCount
                 val msg = when {
-                    isNew -> describeSaveResult(dest, activeHouseholdId != null)
-                    alsoCopyToOtherScope && activeHouseholdId != null ->
-                        if (hhId == null) "Updated & copied to Shared Household" else "Updated & copied to Personal Vault"
+                    isNew -> describeSaveResult(dest)
+                    totalSyncedOther > 0 -> "Updated & synced across ${totalSyncedOther + 1} vaults"
                     else -> "Receipt updated"
                 }
                 _messages.tryEmit(msg)

@@ -206,8 +206,9 @@ private fun AuthenticatedShell(
     val isSaving by vm.isSaving.collectAsStateWithLifecycle()
     val batchItems by vm.batchItems.collectAsStateWithLifecycle()
     val isSavingBatch by vm.isSavingBatch.collectAsStateWithLifecycle()
+    val households by vm.households.collectAsStateWithLifecycle()
+    val selectedVaultId by vm.selectedVaultId.collectAsStateWithLifecycle()
     val activeHousehold by vm.activeHousehold.collectAsStateWithLifecycle()
-    val useSharedMode by vm.useSharedMode.collectAsStateWithLifecycle()
     val householdBusy by vm.householdBusy.collectAsStateWithLifecycle()
     val householdError by vm.householdError.collectAsStateWithLifecycle()
     val vaultGroups by vm.vaultGroups.collectAsStateWithLifecycle()
@@ -306,8 +307,8 @@ private fun AuthenticatedShell(
             HouseholdScreen(
                 currentUserId = userId,
                 userEmail = userEmail,
-                household = activeHousehold,
-                useSharedMode = useSharedMode,
+                households = households,
+                selectedVaultId = selectedVaultId,
                 isBusy = householdBusy,
                 errorMessage = householdError,
                 vaultGroups = vaultGroups,
@@ -315,14 +316,14 @@ private fun AuthenticatedShell(
                 onClearError = vm::clearHouseholdError,
                 onCreateHousehold = { name -> vm.createHousehold(name, userEmail) },
                 onJoinHousehold = { code -> vm.joinHousehold(code, userEmail) },
-                onToggleSharedMode = vm::setSharedMode,
+                onSelectVault = vm::selectVault,
                 onRegenerateInvite = vm::regenerateHouseholdInvite,
-                onCopyPersonalData = { onMsg -> vm.copyPersonalToHousehold(onMsg) },
-                onCopySharedToPersonal = { onMsg -> vm.copyHouseholdToPersonal(onMsg) },
+                onCopyPersonalData = { hh, onMsg -> vm.copyPersonalToHousehold(hh, onMsg) },
+                onCopySharedToPersonal = { hh, onMsg -> vm.copyHouseholdToPersonal(hh, onMsg) },
                 onSaveGroup = { grp -> vm.saveVaultGroup(grp) },
                 onDeleteGroup = vm::deleteVaultGroup,
                 onSaveDefaults = vm::saveDefaultTargets,
-                onLeaveOrDelete = { vm.leaveOrDeleteHousehold() },
+                onLeaveOrDelete = { hh -> vm.leaveOrDeleteHousehold(hh) },
                 onBack = { overlay = OverlayRoute.None }
             )
         }
@@ -348,22 +349,24 @@ private fun AuthenticatedShell(
                 vehicles = vehicles,
                 cardProfiles = cardProfiles,
                 allReceipts = (receiptsState as? LedgerUiState.Success)?.receipts.orEmpty(),
-                householdName = activeHousehold?.name,
-                isViewingShared = useSharedMode && activeHousehold != null,
+                households = households,
+                activeHouseholdId = activeHousehold?.id,
                 vaultGroups = vaultGroups,
                 defaultTargetsProvider = vm::defaultTargetsFor,
+                onFindLinkedVaultTokens = vm::findLinkedVaultTokens,
                 initialImageBytes = route.initialImageBytes,
                 onLoadStoredImage = { recId -> vm.loadReceiptImage(recId) },
                 onCompressPickedImage = { uri, cb -> vm.compressPhotoForEditor(context, uri, cb) },
                 onQuickSaveCard = { vm.saveCardProfile(it) },
-                onSave = { updated, newImageBytes, removeImage, destination, alsoCopy ->
+                onSave = { updated, newImageBytes, removeImage, destination, additionalScopes ->
                     if (batchId != null) {
                         vm.saveBatchItem(
                             localId = batchId,
                             receipt = updated,
                             newImageBytes = newImageBytes,
                             removeImage = removeImage,
-                            saveDestination = destination
+                            saveDestination = destination,
+                            additionalCopyScopes = additionalScopes
                         ) {
                             overlay = OverlayRoute.BatchImport
                         }
@@ -374,7 +377,7 @@ private fun AuthenticatedShell(
                             newImageBytes = newImageBytes,
                             removeImage = removeImage,
                             saveDestination = destination,
-                            alsoCopyToOtherScope = alsoCopy
+                            additionalCopyScopes = additionalScopes
                         ) {
                             overlay = OverlayRoute.None
                             currentTab = MainTab.LEDGER
@@ -575,7 +578,10 @@ private fun AuthenticatedShell(
                                             )
                                         }
                                     },
-                                    activeHouseholdName = if (useSharedMode) activeHousehold?.name else null,
+                                    households = households,
+                                    selectedVaultId = selectedVaultId,
+                                    onSelectVault = vm::selectVault,
+                                    isPreviewMode = isPreviewMode,
                                     vaultGroups = vaultGroups,
                                     selectedGroupId = selectedGroupId,
                                     onSelectGroupId = vm::selectPersonalGroup,

@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
@@ -28,27 +30,30 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,6 +71,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -75,12 +81,13 @@ import com.example.data.VaultGroup
 import com.example.ui.components.VaultGroupsAndDefaultsSection
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HouseholdScreen(
     currentUserId: String,
     userEmail: String?,
-    household: Household?,
-    useSharedMode: Boolean,
+    households: List<Household>,
+    selectedVaultId: String?,
     isBusy: Boolean,
     errorMessage: String?,
     vaultGroups: List<VaultGroup>,
@@ -88,14 +95,14 @@ fun HouseholdScreen(
     onClearError: () -> Unit,
     onCreateHousehold: (String) -> Unit,
     onJoinHousehold: (String) -> Unit,
-    onToggleSharedMode: (Boolean) -> Unit,
-    onRegenerateInvite: () -> Unit,
-    onCopyPersonalData: ((String) -> Unit) -> Unit,
-    onCopySharedToPersonal: ((String) -> Unit) -> Unit,
+    onSelectVault: (String?) -> Unit,
+    onRegenerateInvite: (Household) -> Unit,
+    onCopyPersonalData: (Household, (String) -> Unit) -> Unit,
+    onCopySharedToPersonal: (Household, (String) -> Unit) -> Unit,
     onSaveGroup: (VaultGroup) -> Unit,
     onDeleteGroup: (String) -> Unit,
     onSaveDefaults: (List<String>, List<String>, List<String>) -> Unit,
-    onLeaveOrDelete: () -> Unit,
+    onLeaveOrDelete: (Household) -> Unit,
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -105,12 +112,23 @@ fun HouseholdScreen(
     var householdName by remember { mutableStateOf("Our Household") }
     var joinCode by remember { mutableStateOf("") }
     var statusNotice by remember { mutableStateOf<String?>(null) }
-    var showLeaveConfirm by remember { mutableStateOf(false) }
+    var householdPendingLeave by remember { mutableStateOf<Household?>(null) }
+    var showAddHouseholdForm by remember(households.size) { mutableStateOf(households.isEmpty()) }
+    var managedHouseholdId by remember(selectedVaultId, households) {
+        mutableStateOf(
+            selectedVaultId?.takeIf { id -> households.any { it.id == id } }
+                ?: households.firstOrNull()?.id
+        )
+    }
+
+    val managedHousehold = remember(households, managedHouseholdId) {
+        households.firstOrNull { it.id == managedHouseholdId } ?: households.firstOrNull()
+    }
 
     fun copyInvite(code: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("SnapLedger Invite Code", code))
-        statusNotice = "Invite code $code copied to clipboard."
+        statusNotice = "Invite code copied to clipboard."
     }
 
     fun shareInvite(hh: Household) {
@@ -118,7 +136,7 @@ fun HouseholdScreen(
             type = "text/plain"
             putExtra(
                 Intent.EXTRA_TEXT,
-                "Join my shared SnapLedger household \"${hh.name}\" so we can sync our gas receipts, cars, groceries, and cards!\n\nInvite code: ${hh.inviteCode}\n\nOpen SnapLedger → Account menu → Shared Household → Join with Invite Code."
+                "Join my shared SnapLedger household \"${hh.name}\" so we can sync our gas receipts, cars, groceries, transit, and cards!\n\nInvite code: ${hh.inviteCode}\n\nOpen SnapLedger → Vaults & Households → Join with Invite Code."
             )
         }
         context.startActivity(Intent.createChooser(intent, "Share Household Invite"))
@@ -160,16 +178,26 @@ fun HouseholdScreen(
                             contentDescription = stringResource(R.string.cd_back)
                         )
                     }
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Vaults & Household",
+                            text = "Vaults & Households",
                             style = MaterialTheme.typography.titleLarge
                         )
                         Text(
-                            text = "Shared sync, personal groups & scan defaults",
+                            text = "Multiple households, auto-sync, groups & scan defaults",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    if (!isPreview && households.isNotEmpty() && !showAddHouseholdForm) {
+                        TextButton(
+                            onClick = { showAddHouseholdForm = true },
+                            modifier = Modifier.testTag("household_add_another_button")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add")
+                        }
                     }
                 }
             }
@@ -218,7 +246,7 @@ fun HouseholdScreen(
                     }
                 }
 
-                if (household == null) {
+                if (households.isEmpty()) {
                     // Intro Card
                     Surface(
                         shape = RoundedCornerShape(22.dp),
@@ -238,16 +266,84 @@ fun HouseholdScreen(
                             )
                             Text(
                                 text = if (isPreview) {
-                                    "You're in Preview Mode. Sign in with Google to create or join a Shared Household and sync receipts live with your partner."
+                                    "You're in Preview Mode. Sign in with Google to create or join Shared Households for partner, kids, or business expenses."
                                 } else {
-                                    "One person creates a household to get an invite code; the other enters it to sync cars, gas, grocery, and transit receipts, cards, and photos live."
+                                    "Create separate Shared Households for your partner, kids, business, or roommates — and switch between them anytime from your ledger."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
                     }
+                } else {
+                    // Active Vault & Household Picker
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Your Vaults (${households.size + 1})", style = MaterialTheme.typography.titleMedium)
+                                TextButton(
+                                    onClick = { showAddHouseholdForm = !showAddHouseholdForm },
+                                    modifier = Modifier.testTag("household_toggle_add_form")
+                                ) {
+                                    Icon(
+                                        if (showAddHouseholdForm) Icons.Rounded.Close else Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (showAddHouseholdForm) "Hide Form" else "New / Join")
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = selectedVaultId == null,
+                                    onClick = { onSelectVault(null) },
+                                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Personal Vault") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("household_screen_vault_personal")
+                                )
+                                households.forEach { hh ->
+                                    val isViewingThis = selectedVaultId == hh.id
+                                    FilterChip(
+                                        selected = isViewingThis,
+                                        onClick = {
+                                            managedHouseholdId = hh.id
+                                            onSelectVault(hh.id)
+                                        },
+                                        leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        label = { Text(hh.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("household_screen_vault_${hh.id}")
+                                    )
+                                }
+                            }
+                            val activeLabel = households.firstOrNull { it.id == selectedVaultId }?.name ?: "Personal Vault"
+                            Text(
+                                text = "Active ledger workspace: \"$activeLabel\". Any receipt saved to multiple vaults automatically syncs edits and photo changes across all of them.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
 
+                if (showAddHouseholdForm || households.isEmpty()) {
                     // Create Household Card
                     Surface(
                         shape = RoundedCornerShape(22.dp),
@@ -259,12 +355,15 @@ fun HouseholdScreen(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text("Create Shared Household", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = if (households.isEmpty()) "Create Shared Household" else "Create Another Shared Household",
+                                style = MaterialTheme.typography.titleMedium
+                            )
                             OutlinedTextField(
                                 value = householdName,
                                 onValueChange = { householdName = it.take(80) },
-                                label = { Text("Household Name") },
-                                placeholder = { Text("e.g. Devon & Fiancée") },
+                                label = { Text("Household / Group Name") },
+                                placeholder = { Text("e.g. Partner, Kids, Business") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
@@ -275,6 +374,8 @@ fun HouseholdScreen(
                                 onClick = {
                                     statusNotice = null
                                     onCreateHousehold(householdName)
+                                    householdName = ""
+                                    showAddHouseholdForm = false
                                 },
                                 enabled = !isPreview && !isBusy && householdName.isNotBlank(),
                                 shape = RoundedCornerShape(14.dp),
@@ -307,7 +408,7 @@ fun HouseholdScreen(
                         ) {
                             Text("Join with Invite Code", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Enter the 8-character code shared by your partner.",
+                                text = "Enter the 8-character code shared by a household member.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -332,6 +433,8 @@ fun HouseholdScreen(
                                 onClick = {
                                     statusNotice = null
                                     onJoinHousehold(joinCode)
+                                    joinCode = ""
+                                    showAddHouseholdForm = false
                                 },
                                 enabled = !isPreview && !isBusy && joinCode.length == 8,
                                 shape = RoundedCornerShape(14.dp),
@@ -344,76 +447,45 @@ fun HouseholdScreen(
                             }
                         }
                     }
+                }
 
-                    VaultGroupsAndDefaultsSection(
-                        hasHousehold = false,
-                        householdName = null,
-                        vaultGroups = vaultGroups,
-                        preferences = preferences,
-                        onSaveGroup = onSaveGroup,
-                        onDeleteGroup = onDeleteGroup,
-                        onSaveDefaults = onSaveDefaults
-                    )
-                } else {
-                    val isOwner = household.ownerUid == currentUserId
+                if (managedHousehold != null) {
+                    val isOwner = managedHousehold.ownerUid == currentUserId
+                    var inviteCodeVisible by remember(managedHousehold.id) { mutableStateOf(false) }
 
-                    // Workspace Mode Switcher
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                    if (households.size > 1) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Groups,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(household.name, style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        text = "${household.memberUids.size} synced ${if (household.memberUids.size == 1) "member" else "members"}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                SegmentedButton(
-                                    selected = useSharedMode,
-                                    onClick = { onToggleSharedMode(true) },
-                                    shape = SegmentedButtonDefaults.itemShape(0, 2)
-                                ) { Text("Shared Household") }
-                                SegmentedButton(
-                                    selected = !useSharedMode,
-                                    onClick = { onToggleSharedMode(false) },
-                                    shape = SegmentedButtonDefaults.itemShape(1, 2)
-                                ) { Text("Personal Only") }
-                            }
-
                             Text(
-                                text = if (useSharedMode) {
-                                    "All tabs (Ledger, Garage, Cards, Insights & Export) are currently synced live with \"${household.name}\"."
-                                } else {
-                                    "Viewing your private personal ledger only. Switch back anytime to sync with \"${household.name}\"."
-                                },
+                                text = "Managing: ${managedHousehold.name}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "${managedHousehold.memberUids.size} members",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            households.forEach { hh ->
+                                FilterChip(
+                                    selected = hh.id == managedHousehold.id,
+                                    onClick = { managedHouseholdId = hh.id },
+                                    label = { Text(hh.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                            }
+                        }
                     }
 
-                    // Invite Code Card
+                    // Invite Code Card (masked by default for privacy)
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -425,36 +497,61 @@ fun HouseholdScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text(
-                                text = "Invite Code",
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Invite Code • ${managedHousehold.name}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = household.inviteCode,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 26.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 4.sp,
-                                    textAlign = TextAlign.Center,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 14.dp)
-                                        .testTag("household_invite_code_text")
-                                )
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Spacer(Modifier.size(48.dp))
+                                    Text(
+                                        text = if (inviteCodeVisible) managedHousehold.inviteCode else "••••••••",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 4.sp,
+                                        textAlign = TextAlign.Center,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("household_invite_code_text")
+                                    )
+                                    IconButton(
+                                        onClick = { inviteCodeVisible = !inviteCodeVisible },
+                                        modifier = Modifier.testTag("household_toggle_invite_visibility")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (inviteCodeVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = if (inviteCodeVisible) "Hide invite code" else "Reveal invite code",
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 OutlinedButton(
-                                    onClick = { copyInvite(household.inviteCode) },
+                                    onClick = { copyInvite(managedHousehold.inviteCode) },
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -466,7 +563,7 @@ fun HouseholdScreen(
                                     Text("Copy")
                                 }
                                 Button(
-                                    onClick = { shareInvite(household) },
+                                    onClick = { shareInvite(managedHousehold) },
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -482,7 +579,7 @@ fun HouseholdScreen(
                                 TextButton(
                                     onClick = {
                                         statusNotice = null
-                                        onRegenerateInvite()
+                                        onRegenerateInvite(managedHousehold)
                                     },
                                     enabled = !isBusy,
                                     modifier = Modifier.testTag("household_regenerate_code_button")
@@ -506,9 +603,9 @@ fun HouseholdScreen(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Members", style = MaterialTheme.typography.titleMedium)
-                            household.memberEmails.forEachIndexed { idx, email ->
-                                val memberUid = household.memberUids.getOrNull(idx).orEmpty()
+                            Text("Members (${managedHousehold.memberUids.size})", style = MaterialTheme.typography.titleMedium)
+                            managedHousehold.memberEmails.forEachIndexed { idx, email ->
+                                val memberUid = managedHousehold.memberUids.getOrNull(idx).orEmpty()
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -525,7 +622,7 @@ fun HouseholdScreen(
                                         style = MaterialTheme.typography.bodyMedium,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    if (memberUid == household.ownerUid) {
+                                    if (memberUid == managedHousehold.ownerUid) {
                                         Surface(
                                             shape = RoundedCornerShape(6.dp),
                                             color = MaterialTheme.colorScheme.secondaryContainer
@@ -541,12 +638,12 @@ fun HouseholdScreen(
                                         Text("You", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
-                                if (idx < household.memberEmails.lastIndex) HorizontalDivider()
+                                if (idx < managedHousehold.memberEmails.lastIndex) HorizontalDivider()
                             }
                         }
                     }
 
-                    // Two-Way Sync Card (Personal <-> Shared)
+                    // Two-Way Sync Card
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -562,17 +659,17 @@ fun HouseholdScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(Icons.Rounded.Sync, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Text("Two-Way Sync & Backup", style = MaterialTheme.typography.titleMedium)
+                                Text("Bulk Sync & Auto-Sync", style = MaterialTheme.typography.titleMedium)
                             }
                             Text(
-                                text = "Copy receipts, vehicles, card profiles, and saved photo copies either direction. Source records stay untouched and duplicates are skipped safely.",
+                                text = "Edits and added photos on receipts in multiple vaults auto-sync automatically. Use bulk copy below to seed existing items between Personal Vault and \"${managedHousehold.name}\" without creating duplicates.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Button(
                                 onClick = {
                                     statusNotice = null
-                                    onCopyPersonalData { msg -> statusNotice = msg }
+                                    onCopyPersonalData(managedHousehold) { msg -> statusNotice = msg }
                                 },
                                 enabled = !isBusy,
                                 shape = RoundedCornerShape(14.dp),
@@ -586,13 +683,13 @@ fun HouseholdScreen(
                                 } else {
                                     Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Copy Personal → Shared")
+                                    Text("Copy Personal → ${managedHousehold.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             OutlinedButton(
                                 onClick = {
                                     statusNotice = null
-                                    onCopySharedToPersonal { msg -> statusNotice = msg }
+                                    onCopySharedToPersonal(managedHousehold) { msg -> statusNotice = msg }
                                 },
                                 enabled = !isBusy,
                                 shape = RoundedCornerShape(14.dp),
@@ -603,24 +700,14 @@ fun HouseholdScreen(
                             ) {
                                 Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Copy Shared → Personal Vault")
+                                Text("Copy ${managedHousehold.name} → Personal", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
 
-                    VaultGroupsAndDefaultsSection(
-                        hasHousehold = true,
-                        householdName = household.name,
-                        vaultGroups = vaultGroups,
-                        preferences = preferences,
-                        onSaveGroup = onSaveGroup,
-                        onDeleteGroup = onDeleteGroup,
-                        onSaveDefaults = onSaveDefaults
-                    )
-
-                    // Leave / Disband button
+                    // Leave / Disband button for this household
                     OutlinedButton(
-                        onClick = { showLeaveConfirm = true },
+                        onClick = { householdPendingLeave = managedHousehold },
                         enabled = !isBusy,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                         shape = RoundedCornerShape(14.dp),
@@ -631,37 +718,46 @@ fun HouseholdScreen(
                     ) {
                         Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (isOwner) "Disband Household" else "Leave Household")
+                        Text(if (isOwner) "Disband \"${managedHousehold.name}\"" else "Leave \"${managedHousehold.name}\"")
                     }
                 }
+
+                VaultGroupsAndDefaultsSection(
+                    households = households,
+                    vaultGroups = vaultGroups,
+                    preferences = preferences,
+                    onSaveGroup = onSaveGroup,
+                    onDeleteGroup = onDeleteGroup,
+                    onSaveDefaults = onSaveDefaults
+                )
 
                 Spacer(Modifier.height(12.dp))
             }
         }
     }
 
-    if (showLeaveConfirm && household != null) {
-        val isOwner = household.ownerUid == currentUserId
+    householdPendingLeave?.let { targetHh ->
+        val isOwner = targetHh.ownerUid == currentUserId
         AlertDialog(
-            onDismissRequest = { showLeaveConfirm = false },
-            title = { Text(if (isOwner) "Disband Household?" else "Leave Household?") },
+            onDismissRequest = { householdPendingLeave = null },
+            title = { Text(if (isOwner) "Disband \"${targetHh.name}\"?" else "Leave \"${targetHh.name}\"?") },
             text = {
                 Text(
-                    if (isOwner) "Members will lose access to \"${household.name}\" and its invite code will stop working. Your personal ledger backup remains untouched."
-                    else "You will switch back to your personal ledger and lose access to \"${household.name}\"."
+                    if (isOwner) "Members will lose access to \"${targetHh.name}\" and its invite code will stop working. Your Personal Vault and other households remain untouched."
+                    else "You will lose access to \"${targetHh.name}\". Your Personal Vault and other households remain untouched."
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showLeaveConfirm = false
-                        onLeaveOrDelete()
+                        householdPendingLeave = null
+                        onLeaveOrDelete(targetHh)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) { Text(if (isOwner) "Disband" else "Leave") }
             },
             dismissButton = {
-                TextButton(onClick = { showLeaveConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { householdPendingLeave = null }) { Text("Cancel") }
             }
         )
     }

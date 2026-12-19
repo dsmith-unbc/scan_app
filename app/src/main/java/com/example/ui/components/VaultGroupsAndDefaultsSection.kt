@@ -55,13 +55,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.Household
 import com.example.data.TARGET_GROUP_PREFIX
 import com.example.data.TARGET_PERSONAL
-import com.example.data.TARGET_SHARED
 import com.example.data.UserPreferences
 import com.example.data.VAULT_GROUP_COLORS
 import com.example.data.VaultGroup
 import com.example.data.groupTargetToken
+import com.example.data.householdTargetToken
 import com.example.ui.theme.FuelAmber
 import com.example.ui.theme.GrocerySage
 import com.example.ui.theme.TransitBlue
@@ -78,8 +79,7 @@ fun vaultGroupColor(colorKey: String): Color = when (colorKey.uppercase()) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VaultGroupsAndDefaultsSection(
-    hasHousehold: Boolean,
-    householdName: String?,
+    households: List<Household>,
     vaultGroups: List<VaultGroup>,
     preferences: UserPreferences,
     onSaveGroup: (VaultGroup) -> Unit,
@@ -90,24 +90,30 @@ fun VaultGroupsAndDefaultsSection(
     var groupPendingDelete by remember { mutableStateOf<VaultGroup?>(null) }
 
     val validGroupIds = remember(vaultGroups) { vaultGroups.map { it.id }.toSet() }
-    val gasSelected = remember(preferences, hasHousehold, validGroupIds) {
+    val validHouseholdIds = remember(households) { households.map { it.id }.toSet() }
+    val fallbackHouseholdId = households.firstOrNull()?.id
+
+    val gasSelected = remember(preferences, validHouseholdIds, fallbackHouseholdId, validGroupIds) {
         preferences.targetsForType(
             com.example.data.ReceiptType.GAS,
-            hasHousehold,
+            validHouseholdIds,
+            fallbackHouseholdId,
             validGroupIds
         )
     }
-    val grocerySelected = remember(preferences, hasHousehold, validGroupIds) {
+    val grocerySelected = remember(preferences, validHouseholdIds, fallbackHouseholdId, validGroupIds) {
         preferences.targetsForType(
             com.example.data.ReceiptType.GROCERY,
-            hasHousehold,
+            validHouseholdIds,
+            fallbackHouseholdId,
             validGroupIds
         )
     }
-    val transitSelected = remember(preferences, hasHousehold, validGroupIds) {
+    val transitSelected = remember(preferences, validHouseholdIds, fallbackHouseholdId, validGroupIds) {
         preferences.targetsForType(
             com.example.data.ReceiptType.TRANSIT,
-            hasHousehold,
+            validHouseholdIds,
+            fallbackHouseholdId,
             validGroupIds
         )
     }
@@ -268,20 +274,21 @@ fun VaultGroupsAndDefaultsSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (hasHousehold) {
+                households.forEach { hh ->
+                    val token = householdTargetToken(hh.id)
                     FilterChip(
-                        selected = TARGET_SHARED in gasSelected,
+                        selected = token in gasSelected,
                         onClick = {
                             onSaveDefaults(
-                                toggleToken(gasSelected, TARGET_SHARED),
+                                toggleToken(gasSelected, token),
                                 grocerySelected.toList(),
                                 transitSelected.toList()
                             )
                         },
                         leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(householdName?.ifBlank { "Shared" } ?: "Shared") },
+                        label = { Text(hh.name.ifBlank { "Shared" }) },
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.testTag("default_gas_shared_chip")
+                        modifier = Modifier.testTag("default_gas_hh_${hh.id}_chip")
                     )
                 }
                 FilterChip(
@@ -340,20 +347,21 @@ fun VaultGroupsAndDefaultsSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (hasHousehold) {
+                households.forEach { hh ->
+                    val token = householdTargetToken(hh.id)
                     FilterChip(
-                        selected = TARGET_SHARED in grocerySelected,
+                        selected = token in grocerySelected,
                         onClick = {
                             onSaveDefaults(
                                 gasSelected.toList(),
-                                toggleToken(grocerySelected, TARGET_SHARED),
+                                toggleToken(grocerySelected, token),
                                 transitSelected.toList()
                             )
                         },
                         leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(householdName?.ifBlank { "Shared" } ?: "Shared") },
+                        label = { Text(hh.name.ifBlank { "Shared" }) },
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.testTag("default_grocery_shared_chip")
+                        modifier = Modifier.testTag("default_grocery_hh_${hh.id}_chip")
                     )
                 }
                 FilterChip(
@@ -412,20 +420,21 @@ fun VaultGroupsAndDefaultsSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (hasHousehold) {
+                households.forEach { hh ->
+                    val token = householdTargetToken(hh.id)
                     FilterChip(
-                        selected = TARGET_SHARED in transitSelected,
+                        selected = token in transitSelected,
                         onClick = {
                             onSaveDefaults(
                                 gasSelected.toList(),
                                 grocerySelected.toList(),
-                                toggleToken(transitSelected, TARGET_SHARED)
+                                toggleToken(transitSelected, token)
                             )
                         },
                         leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(householdName?.ifBlank { "Shared" } ?: "Shared") },
+                        label = { Text(hh.name.ifBlank { "Shared" }) },
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.testTag("default_transit_shared_chip")
+                        modifier = Modifier.testTag("default_transit_hh_${hh.id}_chip")
                     )
                 }
                 FilterChip(
@@ -472,7 +481,7 @@ fun VaultGroupsAndDefaultsSection(
 
             if (gasSelected.isEmpty() && grocerySelected.isEmpty() && transitSelected.isEmpty()) {
                 Text(
-                    text = "Tip: Leave empty to follow whichever workspace (Shared or Personal) you are currently viewing.",
+                    text = "Tip: Leave empty to follow whichever vault you are currently viewing.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
