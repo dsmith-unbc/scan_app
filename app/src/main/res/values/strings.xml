@@ -1,0 +1,34 @@
+<resources>
+    <string name="app_name">SnapLedger</string>
+    <string name="app_tagline">AI-powered receipt ledger for gas &amp; groceries</string>
+    <string name="sign_in_google">Continue with Google</string>
+    <string name="sign_in_subtitle">Securely store receipts across devices and export clean Excel workbooks anytime.</string>
+    <string name="feature_ocr_title">AI Receipt OCR</string>
+    <string name="feature_ocr_desc">Snap or upload a receipt photo to extract store, date, fuel stats, card last 4, and line items.</string>
+    <string name="feature_track_title">Garage &amp; Buyer Attribution</string>
+    <string name="feature_track_desc">Track L/100km or MPG per vehicle, compare gas prices by region, and auto-fill grocery buyers by card.</string>
+    <string name="feature_excel_title">Excel (.xlsx) Export</string>
+    <string name="feature_excel_desc">Download or share multi-sheet Excel workbooks with vehicle mileage, formulas, and filters.</string>
+    <string name="nav_ledger">Ledger</string>
+    <string name="nav_garage">Garage</string>
+    <string name="nav_cards">Cards</string>
+    <string name="nav_insights">Insights</string>
+    <string name="nav_export">Export</string>
+    <string name="scan_receipt">Scan Receipt</string>
+    <string name="manual_entry">Add Manually</string>
+    <string name="empty_title">No receipts yet</string>
+    <string name="empty_subtitle">Upload a gas or grocery receipt photo, or enter one manually, to start building your Excel-ready ledger.</string>
+    <string name="empty_filter_title">No matching receipts</string>
+    <string name="empty_filter_subtitle">Try clearing your search or switching the category filter.</string>
+    <string name="cd_app_logo">SnapLedger logo</string>
+    <string name="cd_scan_receipt">Scan a receipt</string>
+    <string name="cd_account_menu">Account menu</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_delete_receipt">Delete receipt</string>
+    <string name="cd_add_item">Add line item</string>
+    <string name="cd_remove_item">Remove line item</string>
+    <string name="cd_auth_hero">Receipt scanning to spreadsheet illustration</string>
+    <string name="cd_empty_receipts">Empty receipt folder illustration</string>
+    <string name="cd_receipt_preview">Uploaded receipt preview</string>
+</resources>

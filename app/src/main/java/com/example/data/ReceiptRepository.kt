@@ -1,0 +1,991 @@
+package com.example.data
+
+import android.content.Context
+import android.util.Base64
+import android.util.LruCache
+import com.example.R
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.util.Locale
+
+class ReceiptRepository(private val db: FirebaseFirestore) {
+
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private val auth = Firebase.auth
+
+    private val imageCache = object : LruCache<String, ByteArray>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray): Int = value.size.coerceAtLeast(1)
+    }
+
+    private fun requireUserId(): String {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            throw IllegalStateException("Please sign in with Google to access your ledger.")
+        }
+        return uid
+    }
+
+    private fun scopeDoc(uid: String, householdId: String?): DocumentReference =
+        if (!householdId.isNullOrBlank()) db.collection("households").document(householdId)
+        else db.collection("users").document(uid)
+
+    private fun scopePath(uid: String, householdId: String?): String =
+        if (!householdId.isNullOrBlank()) "households/$householdId" else "users/$uid"
+
+    private fun cacheKey(uid: String, householdId: String?, receiptId: String): String =
+        "${scopePath(uid, householdId)}/$receiptId"
+
+    // ---------------- Shared Households ----------------
+
+    fun observeHousehold(uid: String): Flow<Household?> = flow {
+        require(uid.isNotBlank()) { "Authenticated user ID required." }
+        val path = "households"
+        emitAll(
+            db.collection("households")
+                .whereArrayContains("memberUids", uid)
+                .limit(1)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        Household::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).firstOrNull()
+                }
+                .catch { error ->
+                    handleFlowError(error, uid, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun createHousehold(name: String, ownerEmail: String?): Result<Household> {
+        var docPath = "households"
+        return try {
+            val uid = requireUserId()
+            val cleanName = name.trim().ifBlank { "Our Household" }.take(80)
+            val label = ownerEmail?.trim()?.ifBlank { "Owner" } ?: "Owner"
+            val householdRef = db.collection("households").document()
+            val inviteCode = generateInviteCode(8)
+            val inviteRef = db.collection("householdInvites").document(inviteCode)
+            docPath = householdRef.path
+
+            val batch = db.batch()
+            batch.set(
+                householdRef,
+                mapOf(
+                    "name" to cleanName,
+                    "ownerUid" to uid,
+                    "memberUids" to listOf(uid),
+                    "memberEmails" to listOf(label),
+                    "inviteCode" to inviteCode,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                inviteRef,
+                mapOf(
+                    "householdId" to householdRef.id,
+                    "householdName" to cleanName,
+                    "ownerUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(
+                Household(
+                    id = householdRef.id,
+                    name = cleanName,
+                    ownerUid = uid,
+                    memberUids = listOf(uid),
+                    memberEmails = listOf(label),
+                    inviteCode = inviteCode
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinHouseholdByCode(rawCode: String, userEmail: String?): Result<String> {
+        val code = rawCode.trim().uppercase(Locale.US)
+        if (!code.matches(Regex("^[A-Z0-9]{8}$"))) {
+            return Result.failure(IllegalArgumentException("Enter a valid 8-character invite code."))
+        }
+        var docPath = "householdInvites/$code"
+        return try {
+            val uid = requireUserId()
+            val inviteSnap = db.collection("householdInvites").document(code).get().await()
+            if (!inviteSnap.exists()) {
+                return Result.failure(IllegalArgumentException("Invite code not found or expired."))
+            }
+            val householdId = inviteSnap.getString("householdId")
+                ?: return Result.failure(IllegalStateException("Invite code is missing household info."))
+            val householdName = inviteSnap.getString("householdName") ?: "Shared Household"
+            val label = userEmail?.trim()?.ifBlank { "Member" } ?: "Member"
+            val hhRef = db.collection("households").document(householdId)
+            docPath = hhRef.path
+            hhRef.update(
+                mapOf(
+                    "memberUids" to FieldValue.arrayUnion(uid),
+                    "memberEmails" to FieldValue.arrayUnion(label),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(householdName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun regenerateInviteCode(householdId: String, oldCode: String, householdName: String): Result<String> {
+        var docPath = "households/$householdId"
+        return try {
+            val uid = requireUserId()
+            require(householdId.isNotBlank()) { "Household ID is missing." }
+            val newCode = generateInviteCode(8)
+            val hhRef = db.collection("households").document(householdId)
+            val newInviteRef = db.collection("householdInvites").document(newCode)
+            val batch = db.batch()
+            batch.set(
+                newInviteRef,
+                mapOf(
+                    "householdId" to householdId,
+                    "householdName" to householdName.trim().ifBlank { "Shared Household" }.take(80),
+                    "ownerUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                hhRef,
+                mapOf(
+                    "inviteCode" to newCode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (oldCode.matches(Regex("^[A-Z0-9]{8}$"))) {
+                batch.delete(db.collection("householdInvites").document(oldCode))
+            }
+            batch.commit().await()
+            Result.success(newCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun leaveOrDeleteHousehold(household: Household): Result<Unit> {
+        var docPath = "households/${household.id}"
+        return try {
+            val uid = requireUserId()
+            val hhRef = db.collection("households").document(household.id)
+            if (household.ownerUid == uid) {
+                val batch = db.batch()
+                batch.delete(hhRef)
+                if (household.inviteCode.matches(Regex("^[A-Z0-9]{8}$"))) {
+                    batch.delete(db.collection("householdInvites").document(household.inviteCode))
+                }
+                batch.commit().await()
+            } else {
+                val snap = hhRef.get().await()
+                val curUids = (snap.get("memberUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                val curEmails = (snap.get("memberEmails") as? List<*>)?.filterIsInstance<String>().orEmpty()
+                val idx = curUids.indexOf(uid)
+                val newUids = curUids.filterNot { it == uid }
+                val newEmails = if (idx in curEmails.indices && curEmails.size == curUids.size) {
+                    curEmails.filterIndexed { i, _ -> i != idx }
+                } else {
+                    curEmails.take(newUids.size.coerceAtLeast(1))
+                }
+                hhRef.update(
+                    mapOf(
+                        "memberUids" to newUids,
+                        "memberEmails" to newEmails,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun copyPersonalDataToHousehold(householdId: String): Result<Int> {
+        var docPath = "households/$householdId"
+        return try {
+            val uid = requireUserId()
+            require(householdId.isNotBlank()) { "Household ID is missing." }
+            val personal = db.collection("users").document(uid)
+            val shared = db.collection("households").document(householdId)
+            var copiedCount = 0
+
+            // Vehicles (preserve IDs so gas receipts stay linked)
+            val vehicles = personal.collection("vehicles").get().await()
+                .toObjects(Vehicle::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            for (v in vehicles) {
+                if (v.id.isBlank()) continue
+                val target = shared.collection("vehicles").document(v.id)
+                if (!target.get().await().exists()) {
+                    target.set(v.toCreateMap(uid)).await()
+                    copiedCount++
+                }
+            }
+
+            // Card profiles (preserve IDs)
+            val cards = personal.collection("cardProfiles").get().await()
+                .toObjects(CardProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            for (c in cards) {
+                if (c.id.isBlank()) continue
+                val target = shared.collection("cardProfiles").document(c.id)
+                if (!target.get().await().exists()) {
+                    target.set(c.toCreateMap(uid)).await()
+                    copiedCount++
+                }
+            }
+
+            // Receipts + their compressed photo copies (preserve IDs)
+            val receipts = personal.collection("receipts").get().await()
+                .toObjects(Receipt::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            for (r in receipts) {
+                if (r.id.isBlank()) continue
+                val target = shared.collection("receipts").document(r.id)
+                if (!target.get().await().exists()) {
+                    target.set(r.toCreateMap(uid)).await()
+                    if (r.hasImage) {
+                        val imgSnap = personal.collection("receiptImages").document(r.id).get().await()
+                        val b64 = imgSnap.getString("imageBase64")
+                        if (!b64.isNullOrBlank() && b64.length <= 650_000) {
+                            shared.collection("receiptImages").document(r.id).set(
+                                mapOf(
+                                    "userId" to uid,
+                                    "mimeType" to "image/jpeg",
+                                    "imageBase64" to b64,
+                                    "createdAt" to FieldValue.serverTimestamp(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                    copiedCount++
+                }
+            }
+
+            Result.success(copiedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun copyHouseholdDataToPersonal(householdId: String): Result<Int> {
+        var docPath = "households/$householdId"
+        return try {
+            val uid = requireUserId()
+            require(householdId.isNotBlank()) { "Household ID is missing." }
+            val shared = db.collection("households").document(householdId)
+            val personal = db.collection("users").document(uid)
+            docPath = personal.path
+            var copiedCount = 0
+
+            // Vehicles (preserve IDs so gas receipts stay linked)
+            val vehicles = shared.collection("vehicles").get().await()
+                .toObjects(Vehicle::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            for (v in vehicles) {
+                if (v.id.isBlank()) continue
+                val target = personal.collection("vehicles").document(v.id)
+                if (!target.get().await().exists()) {
+                    target.set(v.toCreateMap(uid)).await()
+                    copiedCount++
+                }
+            }
+
+            // Card profiles (preserve IDs)
+            val cards = shared.collection("cardProfiles").get().await()
+                .toObjects(CardProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            for (c in cards) {
+                if (c.id.isBlank()) continue
+                val target = personal.collection("cardProfiles").document(c.id)
+                if (!target.get().await().exists()) {
+                    target.set(c.toCreateMap(uid)).await()
+                    copiedCount++
+                }
+            }
+
+            // Receipts + their compressed photo copies (preserve IDs)
+            val receipts = shared.collection("receipts").get().await()
+                .toObjects(Receipt::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            for (r in receipts) {
+                if (r.id.isBlank()) continue
+                val target = personal.collection("receipts").document(r.id)
+                if (!target.get().await().exists()) {
+                    target.set(r.copy(groupIds = emptyList()).toCreateMap(uid)).await()
+                    if (r.hasImage) {
+                        val imgSnap = shared.collection("receiptImages").document(r.id).get().await()
+                        val b64 = imgSnap.getString("imageBase64")
+                        if (!b64.isNullOrBlank() && b64.length <= 650_000) {
+                            personal.collection("receiptImages").document(r.id).set(
+                                mapOf(
+                                    "userId" to uid,
+                                    "mimeType" to "image/jpeg",
+                                    "imageBase64" to b64,
+                                    "createdAt" to FieldValue.serverTimestamp(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                    copiedCount++
+                }
+            }
+
+            Result.success(copiedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // ---------------- Personal Vault Groups ----------------
+
+    fun observeVaultGroups(uid: String): Flow<List<VaultGroup>> = flow {
+        require(uid.isNotBlank()) { "Authenticated user ID required." }
+        val path = "users/$uid/vaultGroups"
+        emitAll(
+            db.collection("users").document(uid).collection("vaultGroups")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        VaultGroup::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.name.lowercase(Locale.US) }
+                }
+                .catch { error ->
+                    handleFlowError(error, uid, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveVaultGroup(group: VaultGroup): Result<String> {
+        val isNew = group.id.isBlank()
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/vaultGroups/${group.id}"
+        return try {
+            val uid = requireUserId()
+            require(group.name.isNotBlank()) { "Group name is required." }
+            val col = db.collection("users").document(uid).collection("vaultGroups")
+            val docRef = if (isNew) col.document() else col.document(group.id)
+            docPath = docRef.path
+            if (isNew) {
+                docRef.set(group.toCreateMap(uid)).await()
+            } else {
+                docRef.update(group.toUpdateMap()).await()
+            }
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isNew) OperationType.CREATE else OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteVaultGroup(groupId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/vaultGroups/$groupId"
+        return try {
+            val uid = requireUserId()
+            require(groupId.isNotBlank()) { "Group ID is missing." }
+            val docRef = db.collection("users").document(uid).collection("vaultGroups").document(groupId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // ---------------- Default Save Preferences ----------------
+
+    fun observeUserPreferences(uid: String): Flow<UserPreferences> = flow {
+        require(uid.isNotBlank()) { "Authenticated user ID required." }
+        val path = "users/$uid/settings/preferences"
+        emitAll(
+            db.collection("users").document(uid).collection("settings").document("preferences")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObject(
+                        UserPreferences::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ) ?: UserPreferences(userId = uid)
+                }
+                .catch { error ->
+                    handleFlowError(error, uid, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveUserPreferences(
+        defaultGasTargets: List<String>,
+        defaultGroceryTargets: List<String>,
+        defaultTransitTargets: List<String> = emptyList()
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/settings/preferences"
+        return try {
+            val uid = requireUserId()
+            val cleanGas = defaultGasTargets.filter { it.isNotBlank() }.distinct().take(15)
+            val cleanGrocery = defaultGroceryTargets.filter { it.isNotBlank() }.distinct().take(15)
+            val cleanTransit = defaultTransitTargets.filter { it.isNotBlank() }.distinct().take(15)
+            val docRef = db.collection("users").document(uid).collection("settings").document("preferences")
+            docPath = docRef.path
+            val exists = docRef.get().await().exists()
+            if (exists) {
+                docRef.update(
+                    mapOf(
+                        "defaultGasTargets" to cleanGas,
+                        "defaultGroceryTargets" to cleanGrocery,
+                        "defaultTransitTargets" to cleanTransit,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "defaultGasTargets" to cleanGas,
+                        "defaultGroceryTargets" to cleanGrocery,
+                        "defaultTransitTargets" to cleanTransit,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // ---------------- Receipts ----------------
+
+    fun observeReceipts(uid: String, householdId: String? = null): Flow<List<Receipt>> = flow {
+        require(uid.isNotBlank()) { "Authenticated user ID required." }
+        val path = "${scopePath(uid, householdId)}/receipts"
+        emitAll(
+            scopeDoc(uid, householdId).collection("receipts")
+                .orderBy("purchaseDate", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        Receipt::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareByDescending<Receipt> { it.purchaseDate }
+                            .thenByDescending { it.createdAt?.seconds ?: 0L }
+                    )
+                }
+                .catch { error ->
+                    handleFlowError(error, uid, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun addReceipt(
+        receipt: Receipt,
+        imageBytes: ByteArray? = null,
+        householdId: String? = null
+    ): Result<String> {
+        var docPath = "${scopePath(auth.currentUser?.uid ?: "unauthenticated", householdId)}/receipts"
+        return try {
+            val uid = requireUserId()
+            require(receipt.merchantName.isNotBlank()) { "Store or station name is required." }
+            require(receipt.total in 0.0..100000.0) { "Total must be between $0 and $100,000." }
+            val rootDoc = scopeDoc(uid, householdId)
+            val docRef = rootDoc.collection("receipts").document()
+            docPath = docRef.path
+            val encodedImage = encodeValidatedJpeg(imageBytes)
+            val finalReceipt = receipt.copy(hasImage = encodedImage != null)
+            if (encodedImage != null && imageBytes != null) {
+                val imgRef = rootDoc.collection("receiptImages").document(docRef.id)
+                val batch = db.batch()
+                batch.set(docRef, finalReceipt.toCreateMap(uid))
+                batch.set(
+                    imgRef,
+                    mapOf(
+                        "userId" to uid,
+                        "mimeType" to "image/jpeg",
+                        "imageBase64" to encodedImage,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.commit().await()
+                imageCache.put(cacheKey(uid, householdId, docRef.id), imageBytes)
+            } else {
+                docRef.set(finalReceipt.toCreateMap(uid)).await()
+            }
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addReceiptToDestinations(
+        receipt: Receipt,
+        imageBytes: ByteArray?,
+        destination: SaveDestination,
+        householdId: String?,
+        sourceVehicleScopeHouseholdId: String? = null
+    ): Result<String> {
+        var docPath = "receipts"
+        return try {
+            val uid = requireUserId()
+            require(receipt.merchantName.isNotBlank()) { "Store or station name is required." }
+            require(receipt.total in 0.0..100000.0) { "Total must be between $0 and $100,000." }
+
+            val canShared = destination.saveToShared && !householdId.isNullOrBlank()
+            val canPersonal = destination.saveToPersonal || !canShared
+            val encodedImage = encodeValidatedJpeg(imageBytes)
+            // Generate a single shared document ID so Personal <-> Shared stay deduplicated
+            val docId = db.collection("users").document(uid).collection("receipts").document().id
+            val batch = db.batch()
+
+            suspend fun queueWrite(targetHhId: String?, groupIds: List<String>) {
+                val rootDoc = scopeDoc(uid, targetHhId)
+                val docRef = rootDoc.collection("receipts").document(docId)
+                docPath = docRef.path
+                val finalReceipt = receipt.copy(
+                    hasImage = encodedImage != null,
+                    groupIds = if (targetHhId == null) groupIds.distinct().take(20) else emptyList()
+                )
+                batch.set(docRef, finalReceipt.toCreateMap(uid))
+                if (encodedImage != null) {
+                    batch.set(
+                        rootDoc.collection("receiptImages").document(docId),
+                        mapOf(
+                            "userId" to uid,
+                            "mimeType" to "image/jpeg",
+                            "imageBase64" to encodedImage,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                // Keep linked vehicle present in target scope when cross-saving a gas receipt
+                if (receipt.parsedType == ReceiptType.GAS && receipt.vehicleId.isNotBlank()) {
+                    val targetVehRef = rootDoc.collection("vehicles").document(receipt.vehicleId)
+                    if (!targetVehRef.get().await().exists()) {
+                        val srcVehSnap = scopeDoc(uid, sourceVehicleScopeHouseholdId)
+                            .collection("vehicles").document(receipt.vehicleId).get().await()
+                        val srcVeh = srcVehSnap.toObject(Vehicle::class.java)
+                        if (srcVeh != null) {
+                            batch.set(targetVehRef, srcVeh.toCreateMap(uid))
+                        }
+                    }
+                }
+            }
+
+            if (canShared) queueWrite(householdId, emptyList())
+            if (canPersonal) queueWrite(null, destination.personalGroupIds)
+            batch.commit().await()
+
+            if (encodedImage != null && imageBytes != null) {
+                if (canShared) imageCache.put(cacheKey(uid, householdId, docId), imageBytes)
+                if (canPersonal) imageCache.put(cacheKey(uid, null, docId), imageBytes)
+            }
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun copyExistingReceiptToScope(
+        receipt: Receipt,
+        imageBytes: ByteArray?,
+        targetHouseholdId: String?,
+        sourceHouseholdId: String?,
+        personalGroupIds: List<String> = emptyList()
+    ): Result<Unit> {
+        var docPath = "${scopePath(auth.currentUser?.uid ?: "unauthenticated", targetHouseholdId)}/receipts/${receipt.id}"
+        return try {
+            val uid = requireUserId()
+            require(receipt.id.isNotBlank()) { "Receipt ID is missing." }
+            val targetRoot = scopeDoc(uid, targetHouseholdId)
+            val sourceRoot = scopeDoc(uid, sourceHouseholdId)
+            val docRef = targetRoot.collection("receipts").document(receipt.id)
+            docPath = docRef.path
+
+            val resolvedBytes = imageBytes ?: if (receipt.hasImage) {
+                getReceiptImage(receipt.id, householdId = sourceHouseholdId).getOrNull()
+            } else null
+            val encodedImage = encodeValidatedJpeg(resolvedBytes)
+
+            val existingTarget = docRef.get().await().exists()
+            val finalReceipt = receipt.copy(
+                hasImage = encodedImage != null || receipt.hasImage,
+                groupIds = if (targetHouseholdId == null) personalGroupIds.distinct().take(20) else emptyList()
+            )
+            val batch = db.batch()
+            if (existingTarget) {
+                batch.update(docRef, finalReceipt.toUpdateMap())
+            } else {
+                batch.set(docRef, finalReceipt.toCreateMap(uid))
+            }
+            if (encodedImage != null) {
+                val imgRef = targetRoot.collection("receiptImages").document(receipt.id)
+                val imgExists = imgRef.get().await().exists()
+                if (imgExists) {
+                    batch.update(
+                        imgRef,
+                        mapOf(
+                            "mimeType" to "image/jpeg",
+                            "imageBase64" to encodedImage,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    batch.set(
+                        imgRef,
+                        mapOf(
+                            "userId" to uid,
+                            "mimeType" to "image/jpeg",
+                            "imageBase64" to encodedImage,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+            if (receipt.parsedType == ReceiptType.GAS && receipt.vehicleId.isNotBlank()) {
+                val targetVehRef = targetRoot.collection("vehicles").document(receipt.vehicleId)
+                if (!targetVehRef.get().await().exists()) {
+                    val srcVeh = sourceRoot.collection("vehicles").document(receipt.vehicleId).get().await()
+                        .toObject(Vehicle::class.java)
+                    if (srcVeh != null) batch.set(targetVehRef, srcVeh.toCreateMap(uid))
+                }
+            }
+            batch.commit().await()
+            if (encodedImage != null && resolvedBytes != null) {
+                imageCache.put(cacheKey(uid, targetHouseholdId, receipt.id), resolvedBytes)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateReceipt(
+        receipt: Receipt,
+        newImageBytes: ByteArray? = null,
+        removeImage: Boolean = false,
+        householdId: String? = null
+    ): Result<Unit> {
+        var docPath = "${scopePath(auth.currentUser?.uid ?: "unauthenticated", householdId)}/receipts/${receipt.id}"
+        return try {
+            val uid = requireUserId()
+            require(receipt.id.isNotBlank()) { "Receipt ID is missing." }
+            require(receipt.merchantName.isNotBlank()) { "Store or station name is required." }
+            require(receipt.total in 0.0..100000.0) { "Total must be between $0 and $100,000." }
+            val rootDoc = scopeDoc(uid, householdId)
+            val docRef = rootDoc.collection("receipts").document(receipt.id)
+            val imgRef = rootDoc.collection("receiptImages").document(receipt.id)
+            docPath = docRef.path
+
+            val encodedImage = encodeValidatedJpeg(newImageBytes)
+            when {
+                encodedImage != null && newImageBytes != null -> {
+                    val imgExists = imgRef.get().await().exists()
+                    val finalReceipt = receipt.copy(hasImage = true)
+                    val batch = db.batch()
+                    batch.update(docRef, finalReceipt.toUpdateMap())
+                    if (imgExists) {
+                        batch.update(
+                            imgRef,
+                            mapOf(
+                                "mimeType" to "image/jpeg",
+                                "imageBase64" to encodedImage,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    } else {
+                        batch.set(
+                            imgRef,
+                            mapOf(
+                                "userId" to uid,
+                                "mimeType" to "image/jpeg",
+                                "imageBase64" to encodedImage,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    batch.commit().await()
+                    imageCache.put(cacheKey(uid, householdId, receipt.id), newImageBytes)
+                }
+                removeImage -> {
+                    val finalReceipt = receipt.copy(hasImage = false)
+                    val batch = db.batch()
+                    batch.update(docRef, finalReceipt.toUpdateMap())
+                    batch.delete(imgRef)
+                    batch.commit().await()
+                    imageCache.remove(cacheKey(uid, householdId, receipt.id))
+                }
+                else -> {
+                    docRef.update(receipt.toUpdateMap()).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getReceiptImage(receiptId: String, householdId: String? = null): Result<ByteArray?> {
+        if (receiptId.isBlank()) return Result.success(null)
+        val uidPreview = auth.currentUser?.uid ?: "unauthenticated"
+        val key = cacheKey(uidPreview, householdId, receiptId)
+        imageCache.get(key)?.let { return Result.success(it) }
+        var docPath = "${scopePath(uidPreview, householdId)}/receiptImages/$receiptId"
+        return try {
+            val uid = requireUserId()
+            val imgRef = scopeDoc(uid, householdId).collection("receiptImages").document(receiptId)
+            docPath = imgRef.path
+            val snap = imgRef.get().await()
+            val b64 = snap.getString("imageBase64")
+            if (b64.isNullOrBlank()) {
+                Result.success(null)
+            } else {
+                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                imageCache.put(cacheKey(uid, householdId, receiptId), bytes)
+                Result.success(bytes)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteReceipt(receiptId: String, householdId: String? = null): Result<Unit> {
+        var docPath = "${scopePath(auth.currentUser?.uid ?: "unauthenticated", householdId)}/receipts/$receiptId"
+        return try {
+            val uid = requireUserId()
+            require(receiptId.isNotBlank()) { "Receipt ID is missing." }
+            val rootDoc = scopeDoc(uid, householdId)
+            val docRef = rootDoc.collection("receipts").document(receiptId)
+            val imgRef = rootDoc.collection("receiptImages").document(receiptId)
+            docPath = docRef.path
+            val batch = db.batch()
+            batch.delete(docRef)
+            batch.delete(imgRef)
+            batch.commit().await()
+            imageCache.remove(cacheKey(uid, householdId, receiptId))
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    private fun encodeValidatedJpeg(bytes: ByteArray?): String? {
+        if (bytes == null || bytes.isEmpty()) return null
+        val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        require(encoded.length <= 650_000) { "Receipt photo is too large to save. Please try another image." }
+        return encoded
+    }
+
+    // ---------------- Vehicles (Garage) ----------------
+
+    fun observeVehicles(uid: String, householdId: String? = null): Flow<List<Vehicle>> = flow {
+        require(uid.isNotBlank()) { "Authenticated user ID required." }
+        val path = "${scopePath(uid, householdId)}/vehicles"
+        emitAll(
+            scopeDoc(uid, householdId).collection("vehicles")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        Vehicle::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.name.lowercase() }
+                }
+                .catch { error ->
+                    handleFlowError(error, uid, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveVehicle(vehicle: Vehicle, householdId: String? = null): Result<String> {
+        val isNew = vehicle.id.isBlank()
+        var docPath = "${scopePath(auth.currentUser?.uid ?: "unauthenticated", householdId)}/vehicles/${vehicle.id}"
+        return try {
+            val uid = requireUserId()
+            require(vehicle.name.isNotBlank()) { "Vehicle name is required." }
+            val col = scopeDoc(uid, householdId).collection("vehicles")
+            val docRef = if (isNew) col.document() else col.document(vehicle.id)
+            docPath = docRef.path
+            if (isNew) {
+                docRef.set(vehicle.toCreateMap(uid)).await()
+            } else {
+                docRef.update(vehicle.toUpdateMap()).await()
+            }
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isNew) OperationType.CREATE else OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteVehicle(vehicleId: String, householdId: String? = null): Result<Unit> {
+        var docPath = "${scopePath(auth.currentUser?.uid ?: "unauthenticated", householdId)}/vehicles/$vehicleId"
+        return try {
+            val uid = requireUserId()
+            require(vehicleId.isNotBlank()) { "Vehicle ID is missing." }
+            val docRef = scopeDoc(uid, householdId).collection("vehicles").document(vehicleId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // ---------------- Card Profiles (People & Initials) ----------------
+
+    fun observeCardProfiles(uid: String, householdId: String? = null): Flow<List<CardProfile>> = flow {
+        require(uid.isNotBlank()) { "Authenticated user ID required." }
+        val path = "${scopePath(uid, householdId)}/cardProfiles"
+        emitAll(
+            scopeDoc(uid, householdId).collection("cardProfiles")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        CardProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.personInitials.ifBlank { it.cardLast4 } }
+                }
+                .catch { error ->
+                    handleFlowError(error, uid, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveCardProfile(card: CardProfile, householdId: String? = null): Result<String> {
+        val isNew = card.id.isBlank()
+        var docPath = "${scopePath(auth.currentUser?.uid ?: "unauthenticated", householdId)}/cardProfiles/${card.id}"
+        return try {
+            val uid = requireUserId()
+            val cleanLast4 = sanitizeCardLast4(card.cardLast4)
+            require(cleanLast4.length == 4) { "Enter exactly 4 card digits." }
+            require(card.personInitials.isNotBlank()) { "Person initials are required." }
+            require(card.personName.isNotBlank()) { "Person name is required." }
+            val col = scopeDoc(uid, householdId).collection("cardProfiles")
+            val docRef = if (isNew) col.document() else col.document(card.id)
+            docPath = docRef.path
+            val normalized = card.copy(cardLast4 = cleanLast4)
+            if (isNew) {
+                docRef.set(normalized.toCreateMap(uid)).await()
+            } else {
+                docRef.update(normalized.toUpdateMap()).await()
+            }
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isNew) OperationType.CREATE else OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCardProfile(cardId: String, householdId: String? = null): Result<Unit> {
+        var docPath = "${scopePath(auth.currentUser?.uid ?: "unauthenticated", householdId)}/cardProfiles/$cardId"
+        return try {
+            val uid = requireUserId()
+            require(cardId.isNotBlank()) { "Card ID is missing." }
+            val docRef = scopeDoc(uid, householdId).collection("cardProfiles").document(cardId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    private fun handleFlowError(error: Throwable, uid: String, path: String) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val exceptionToLog = firestoreError ?: (error as? Exception)
+        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+        }
+    }
+}

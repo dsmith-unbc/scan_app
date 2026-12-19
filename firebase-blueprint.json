@@ -1,0 +1,256 @@
+{
+  "entities": {
+    "Receipt": {
+      "title": "Receipt",
+      "description": "A stored gas or grocery receipt with extracted OCR fields, metric/imperial fuel telemetry, vehicle assignment, card/buyer attribution, location tags, and bounded grocery line items.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "merchantName": { "type": "string", "description": "Store or fuel station name." },
+        "receiptType": { "type": "string", "enum": ["GAS", "GROCERY", "TRANSIT"] },
+        "purchaseDate": { "type": "string", "format": "date" },
+        "subtotal": { "type": "number" },
+        "tax": { "type": "number" },
+        "total": { "type": "number" },
+        "paymentMethod": { "type": "string" },
+        "merchantAddress": { "type": "string" },
+        "notes": { "type": "string" },
+        "gallons": { "type": "number", "description": "Fuel volume normalized in US gallons." },
+        "pricePerGallon": { "type": "number", "description": "Fuel unit price normalized in USD/gal." },
+        "fuelGrade": { "type": "string" },
+        "odometer": { "type": "number", "description": "Odometer reading (supports 0.1 decimal) in the receipt distanceUnit." },
+        "lineItems": { "type": "array", "description": "Bounded list (max 100) of grocery line item maps." },
+        "source": { "type": "string", "enum": ["AI_SCAN", "MANUAL"] },
+        "fuelUnit": { "type": "string", "enum": ["GAL", "L"], "description": "Native volume unit entered for gas receipt." },
+        "distanceUnit": { "type": "string", "enum": ["MI", "KM"], "description": "Native odometer distance unit entered for gas receipt." },
+        "fuelVolume": { "type": "number", "description": "Native fuel volume in fuelUnit." },
+        "pricePerUnit": { "type": "number", "description": "Native price per liter or gallon in fuelUnit." },
+        "vehicleId": { "type": "string", "description": "Assigned garage vehicle document ID." },
+        "vehicleName": { "type": "string", "description": "Denormalized vehicle label for display and export." },
+        "cardLast4": { "type": "string", "description": "Last 4 digits of payment card (0 or 4 digits)." },
+        "buyerInitials": { "type": "string", "description": "Initials of buyer matched from cardProfiles or entered manually." },
+        "buyerName": { "type": "string", "description": "Full name of buyer matched from cardProfiles." },
+        "region": { "type": "string", "description": "City, metro area, or region." },
+        "provinceState": { "type": "string", "description": "Province or state code/name." },
+        "country": { "type": "string", "description": "Country name or code." },
+        "distanceTraveled": { "type": "number", "description": "Manual trip distance traveled in receipt distanceUnit (optional)." },
+        "hasImage": { "type": "boolean", "description": "Whether a compressed JPEG copy of the receipt is stored in receiptImages." },
+        "groupIds": { "type": "array", "description": "Optional list (max 20) of personal VaultGroup document IDs assigned to this receipt." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server last-updated timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "merchantName",
+        "receiptType",
+        "purchaseDate",
+        "subtotal",
+        "tax",
+        "total",
+        "paymentMethod",
+        "merchantAddress",
+        "notes",
+        "gallons",
+        "pricePerGallon",
+        "fuelGrade",
+        "odometer",
+        "lineItems",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "A vehicle stored in the user's Garage database for fuel cost and mileage tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "make": { "type": "string" },
+        "model": { "type": "string" },
+        "year": { "type": "integer" },
+        "licensePlate": { "type": "string" },
+        "preferredDistanceUnit": { "type": "string", "enum": ["MI", "KM"] },
+        "preferredFuelUnit": { "type": "string", "enum": ["GAL", "L"] },
+        "defaultFuelGrade": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "name",
+        "make",
+        "model",
+        "year",
+        "licensePlate",
+        "preferredDistanceUnit",
+        "preferredFuelUnit",
+        "defaultFuelGrade",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CardProfile": {
+      "title": "CardProfile",
+      "description": "Maps a payment card's last 4 digits to a person's initials and name for automatic buyer attribution.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "cardLast4": { "type": "string" },
+        "cardLabel": { "type": "string" },
+        "personInitials": { "type": "string" },
+        "personName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "cardLast4",
+        "cardLabel",
+        "personInitials",
+        "personName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReceiptImage": {
+      "title": "ReceiptImage",
+      "description": "Compressed JPEG copy of a scanned or attached receipt stored separately from ledger metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "mimeType": { "type": "string", "enum": ["image/jpeg"] },
+        "imageBase64": { "type": "string", "description": "Base64-encoded JPEG image bytes (max 650,000 chars)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "mimeType",
+        "imageBase64",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Household": {
+      "title": "Household",
+      "description": "Shared household workspace allowing partners/family to sync receipts, receipt photos, garage vehicles, and card profiles in real time.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array", "description": "Authorized Firebase Auth UIDs (1-10)." },
+        "memberEmails": { "type": "array", "description": "Display labels/emails for household members (1-10)." },
+        "inviteCode": { "type": "string", "description": "Active 8-character uppercase alphanumeric invite code." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "ownerUid",
+        "memberUids",
+        "memberEmails",
+        "inviteCode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HouseholdInvite": {
+      "title": "HouseholdInvite",
+      "description": "Direct-lookup invite code mapping an 8-character code to a householdId without allowing enumeration.",
+      "type": "object",
+      "properties": {
+        "householdId": { "type": "string" },
+        "householdName": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "householdId",
+        "householdName",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VaultGroup": {
+      "title": "VaultGroup",
+      "description": "A private user-defined sub-group inside the personal vault for organizing receipts (e.g., Work, Road Trips, Tax 2026).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "colorKey": { "type": "string", "enum": ["EMERALD", "AMBER", "BLUE", "ROSE", "VIOLET", "SLATE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "colorKey", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Private per-user default save destinations for newly scanned gas and grocery receipts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "defaultGasTargets": { "type": "array", "description": "Destination tokens ('SHARED', 'PERSONAL', or 'GROUP:<id>') pre-selected for Gas receipts." },
+        "defaultGroceryTargets": { "type": "array", "description": "Destination tokens ('SHARED', 'PERSONAL', or 'GROUP:<id>') pre-selected for Grocery receipts." },
+        "defaultTransitTargets": { "type": "array", "description": "Optional destination tokens ('SHARED', 'PERSONAL', or 'GROUP:<id>') pre-selected for Transit receipts." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "defaultGasTargets", "defaultGroceryTargets", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/Receipt" },
+      "description": "Private per-user ledger of scanned and manually entered gas and grocery receipts."
+    },
+    "/users/{userId}/receiptImages/{receiptId}": {
+      "schema": { "$ref": "#/entities/ReceiptImage" },
+      "description": "Private per-user compressed receipt photo copies indexed by receipt ID."
+    },
+    "/users/{userId}/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Private per-user garage database of vehicles."
+    },
+    "/users/{userId}/cardProfiles/{cardId}": {
+      "schema": { "$ref": "#/entities/CardProfile" },
+      "description": "Private per-user mapping of card last-4 digits to household buyers and initials."
+    },
+    "/users/{userId}/vaultGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/VaultGroup" },
+      "description": "Private per-user sub-groupings inside the personal vault."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Private per-user default save destination preferences."
+    },
+    "/households/{householdId}": {
+      "schema": { "$ref": "#/entities/Household" },
+      "description": "Shared household membership and invite metadata."
+    },
+    "/householdInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/HouseholdInvite" },
+      "description": "Non-enumerable invite code lookup for joining a shared household."
+    },
+    "/households/{householdId}/receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/Receipt" },
+      "description": "Shared household gas and grocery receipts synced across members."
+    },
+    "/households/{householdId}/receiptImages/{receiptId}": {
+      "schema": { "$ref": "#/entities/ReceiptImage" },
+      "description": "Shared household compressed receipt photo copies."
+    },
+    "/households/{householdId}/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Shared household garage vehicles."
+    },
+    "/households/{householdId}/cardProfiles/{cardId}": {
+      "schema": { "$ref": "#/entities/CardProfile" },
+      "description": "Shared household card last-4 to buyer initials mappings."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "SnapLedger",
+  "description": "Scan, analyze, and store gas and grocery receipts with AI extraction, cloud sync, and Excel export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

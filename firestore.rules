@@ -1,0 +1,679 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidReceipt(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.merchantName is string && data.merchantName.size() >= 1 && data.merchantName.size() <= 120 &&
+             data.receiptType in ['GAS', 'GROCERY', 'TRANSIT'] &&
+             data.purchaseDate is string && data.purchaseDate.size() == 10 &&
+             data.purchaseDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 100000 &&
+             data.tax is number && data.tax >= 0 && data.tax <= 100000 &&
+             data.total is number && data.total >= 0 && data.total <= 100000 &&
+             data.paymentMethod is string && data.paymentMethod.size() <= 60 &&
+             data.merchantAddress is string && data.merchantAddress.size() <= 200 &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.gallons is number && data.gallons >= 0 && data.gallons <= 1000 &&
+             data.pricePerGallon is number && data.pricePerGallon >= 0 && data.pricePerGallon <= 100 &&
+             data.fuelGrade is string && data.fuelGrade.size() <= 40 &&
+             data.odometer is number && data.odometer >= 0 && data.odometer <= 3000000 &&
+             data.lineItems is list && data.lineItems.size() <= 100 &&
+             (data.lineItems.size() == 0 || data.lineItems[0] is map) &&
+             data.source in ['AI_SCAN', 'MANUAL'] &&
+             // Backward-compatible optional extended fields
+             (!('fuelUnit' in data) || data.fuelUnit in ['GAL', 'L']) &&
+             (!('distanceUnit' in data) || data.distanceUnit in ['MI', 'KM']) &&
+             (!('fuelVolume' in data) || (data.fuelVolume is number && data.fuelVolume >= 0 && data.fuelVolume <= 2000)) &&
+             (!('pricePerUnit' in data) || (data.pricePerUnit is number && data.pricePerUnit >= 0 && data.pricePerUnit <= 100)) &&
+             (!('vehicleId' in data) || (data.vehicleId is string && data.vehicleId.size() <= 128)) &&
+             (!('vehicleName' in data) || (data.vehicleName is string && data.vehicleName.size() <= 100)) &&
+             (!('cardLast4' in data) || (data.cardLast4 is string && (data.cardLast4.size() == 0 || data.cardLast4.matches('^[0-9]{4}$')))) &&
+             (!('buyerInitials' in data) || (data.buyerInitials is string && data.buyerInitials.size() <= 8)) &&
+             (!('buyerName' in data) || (data.buyerName is string && data.buyerName.size() <= 60)) &&
+             (!('region' in data) || (data.region is string && data.region.size() <= 80)) &&
+             (!('provinceState' in data) || (data.provinceState is string && data.provinceState.size() <= 60)) &&
+             (!('country' in data) || (data.country is string && data.country.size() <= 60)) &&
+             (!('distanceTraveled' in data) || (data.distanceTraveled is number && data.distanceTraveled >= 0 && data.distanceTraveled <= 50000)) &&
+             (!('hasImage' in data) || data.hasImage is bool) &&
+             (!('groupIds' in data) || (data.groupIds is list && data.groupIds.size() <= 20 && (data.groupIds.size() == 0 || data.groupIds[0] is string))) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function requiredReceiptKeys() {
+      return [
+        'userId',
+        'merchantName',
+        'receiptType',
+        'purchaseDate',
+        'subtotal',
+        'tax',
+        'total',
+        'paymentMethod',
+        'merchantAddress',
+        'notes',
+        'gallons',
+        'pricePerGallon',
+        'fuelGrade',
+        'odometer',
+        'lineItems',
+        'source',
+        'createdAt',
+        'updatedAt'
+      ];
+    }
+
+    function allowedReceiptKeys() {
+      return [
+        'userId',
+        'merchantName',
+        'receiptType',
+        'purchaseDate',
+        'subtotal',
+        'tax',
+        'total',
+        'paymentMethod',
+        'merchantAddress',
+        'notes',
+        'gallons',
+        'pricePerGallon',
+        'fuelGrade',
+        'odometer',
+        'lineItems',
+        'source',
+        'fuelUnit',
+        'distanceUnit',
+        'fuelVolume',
+        'pricePerUnit',
+        'vehicleId',
+        'vehicleName',
+        'cardLast4',
+        'buyerInitials',
+        'buyerName',
+        'region',
+        'provinceState',
+        'country',
+        'distanceTraveled',
+        'hasImage',
+        'groupIds',
+        'createdAt',
+        'updatedAt'
+      ];
+    }
+
+    function mutableReceiptKeys() {
+      return [
+        'merchantName',
+        'receiptType',
+        'purchaseDate',
+        'subtotal',
+        'tax',
+        'total',
+        'paymentMethod',
+        'merchantAddress',
+        'notes',
+        'gallons',
+        'pricePerGallon',
+        'fuelGrade',
+        'odometer',
+        'lineItems',
+        'fuelUnit',
+        'distanceUnit',
+        'fuelVolume',
+        'pricePerUnit',
+        'vehicleId',
+        'vehicleName',
+        'cardLast4',
+        'buyerInitials',
+        'buyerName',
+        'region',
+        'provinceState',
+        'country',
+        'distanceTraveled',
+        'hasImage',
+        'groupIds',
+        'updatedAt'
+      ];
+    }
+
+    function isValidVehicle(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.make is string && data.make.size() <= 50 &&
+             data.model is string && data.model.size() <= 50 &&
+             data.year is int && (data.year == 0 || (data.year >= 1900 && data.year <= 2100)) &&
+             data.licensePlate is string && data.licensePlate.size() <= 20 &&
+             data.preferredDistanceUnit in ['MI', 'KM'] &&
+             data.preferredFuelUnit in ['GAL', 'L'] &&
+             data.defaultFuelGrade is string && data.defaultFuelGrade.size() <= 40 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function vehicleKeys() {
+      return [
+        'userId',
+        'name',
+        'make',
+        'model',
+        'year',
+        'licensePlate',
+        'preferredDistanceUnit',
+        'preferredFuelUnit',
+        'defaultFuelGrade',
+        'createdAt',
+        'updatedAt'
+      ];
+    }
+
+    function mutableVehicleKeys() {
+      return [
+        'name',
+        'make',
+        'model',
+        'year',
+        'licensePlate',
+        'preferredDistanceUnit',
+        'preferredFuelUnit',
+        'defaultFuelGrade',
+        'updatedAt'
+      ];
+    }
+
+    function isValidCardProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.cardLast4 is string && data.cardLast4.matches('^[0-9]{4}$') &&
+             data.cardLabel is string && data.cardLabel.size() <= 60 &&
+             data.personInitials is string && data.personInitials.size() >= 1 && data.personInitials.size() <= 6 &&
+             data.personName is string && data.personName.size() >= 1 && data.personName.size() <= 60 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function cardProfileKeys() {
+      return [
+        'userId',
+        'cardLast4',
+        'cardLabel',
+        'personInitials',
+        'personName',
+        'createdAt',
+        'updatedAt'
+      ];
+    }
+
+    function mutableCardProfileKeys() {
+      return [
+        'cardLast4',
+        'cardLabel',
+        'personInitials',
+        'personName',
+        'updatedAt'
+      ];
+    }
+
+    match /users/{userId}/receipts/{receiptId} {
+      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow get: if isSignedIn() && request.auth.uid == userId && isValidId(receiptId);
+
+      allow create: if isSignedIn() &&
+                       isValidId(receiptId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(requiredReceiptKeys()) &&
+                       incoming().keys().hasOnly(allowedReceiptKeys()) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidReceipt(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidReceipt(incoming()) &&
+                       isValidId(receiptId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().source == existing().source &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(mutableReceiptKeys());
+
+      allow delete: if isSignedIn() &&
+                       isValidId(receiptId) &&
+                       request.auth.uid == userId;
+    }
+
+    match /users/{userId}/vehicles/{vehicleId} {
+      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow get: if isSignedIn() && request.auth.uid == userId && isValidId(vehicleId);
+
+      allow create: if isSignedIn() &&
+                       isValidId(vehicleId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(vehicleKeys()) &&
+                       incoming().keys().hasOnly(vehicleKeys()) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidVehicle(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidVehicle(incoming()) &&
+                       isValidId(vehicleId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(mutableVehicleKeys());
+
+      allow delete: if isSignedIn() &&
+                       isValidId(vehicleId) &&
+                       request.auth.uid == userId;
+    }
+
+    match /users/{userId}/cardProfiles/{cardId} {
+      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow get: if isSignedIn() && request.auth.uid == userId && isValidId(cardId);
+
+      allow create: if isSignedIn() &&
+                       isValidId(cardId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(cardProfileKeys()) &&
+                       incoming().keys().hasOnly(cardProfileKeys()) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidCardProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidCardProfile(incoming()) &&
+                       isValidId(cardId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(mutableCardProfileKeys());
+
+      allow delete: if isSignedIn() &&
+                       isValidId(cardId) &&
+                       request.auth.uid == userId;
+    }
+
+    function isValidVaultGroup(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.colorKey in ['EMERALD', 'AMBER', 'BLUE', 'ROSE', 'VIOLET', 'SLATE'] &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function vaultGroupKeys() {
+      return ['userId', 'name', 'colorKey', 'createdAt', 'updatedAt'];
+    }
+
+    match /users/{userId}/vaultGroups/{groupId} {
+      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow get: if isSignedIn() && request.auth.uid == userId && isValidId(groupId);
+
+      allow create: if isSignedIn() &&
+                       isValidId(groupId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(vaultGroupKeys()) &&
+                       incoming().keys().hasOnly(vaultGroupKeys()) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidVaultGroup(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidVaultGroup(incoming()) &&
+                       isValidId(groupId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'colorKey', 'updatedAt']);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(groupId) &&
+                       request.auth.uid == userId;
+    }
+
+    function isValidTargetList(list) {
+      return list is list && list.size() <= 15 && (list.size() == 0 || list[0] is string);
+    }
+
+    function isValidUserPreferences(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidTargetList(data.defaultGasTargets) &&
+             isValidTargetList(data.defaultGroceryTargets) &&
+             (!('defaultTransitTargets' in data) || isValidTargetList(data.defaultTransitTargets)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function requiredUserPreferencesKeys() {
+      return ['userId', 'defaultGasTargets', 'defaultGroceryTargets', 'createdAt', 'updatedAt'];
+    }
+
+    function allowedUserPreferencesKeys() {
+      return ['userId', 'defaultGasTargets', 'defaultGroceryTargets', 'defaultTransitTargets', 'createdAt', 'updatedAt'];
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow list: if false;
+      allow get: if isSignedIn() && request.auth.uid == userId && settingId == 'preferences';
+
+      allow create: if isSignedIn() &&
+                       settingId == 'preferences' &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(requiredUserPreferencesKeys()) &&
+                       incoming().keys().hasOnly(allowedUserPreferencesKeys()) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserPreferences(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidUserPreferences(incoming()) &&
+                       settingId == 'preferences' &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['defaultGasTargets', 'defaultGroceryTargets', 'defaultTransitTargets', 'updatedAt']);
+
+      allow delete: if isSignedIn() &&
+                       settingId == 'preferences' &&
+                       request.auth.uid == userId;
+    }
+
+    function isValidReceiptImage(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.mimeType == 'image/jpeg' &&
+             data.imageBase64 is string && data.imageBase64.size() >= 1 && data.imageBase64.size() <= 650000 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function receiptImageKeys() {
+      return [
+        'userId',
+        'mimeType',
+        'imageBase64',
+        'createdAt',
+        'updatedAt'
+      ];
+    }
+
+    function mutableReceiptImageKeys() {
+      return [
+        'mimeType',
+        'imageBase64',
+        'updatedAt'
+      ];
+    }
+
+    match /users/{userId}/receiptImages/{receiptId} {
+      allow list: if false;
+      allow get: if isSignedIn() && request.auth.uid == userId && isValidId(receiptId);
+
+      allow create: if isSignedIn() &&
+                       isValidId(receiptId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(receiptImageKeys()) &&
+                       incoming().keys().hasOnly(receiptImageKeys()) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidReceiptImage(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidReceiptImage(incoming()) &&
+                       isValidId(receiptId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(mutableReceiptImageKeys());
+
+      allow delete: if isSignedIn() &&
+                       isValidId(receiptId) &&
+                       request.auth.uid == userId;
+    }
+
+    // ---------------- Shared Households ----------------
+
+    function isValidInviteCode(code) {
+      return code is string && code.matches('^[A-Z0-9]{8}$');
+    }
+
+    function isHouseholdMember(householdId) {
+      return isSignedIn() &&
+             isValidId(householdId) &&
+             exists(/databases/$(database)/documents/households/$(householdId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/households/$(householdId)).data.memberUids;
+    }
+
+    function isValidHousehold(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 10 &&
+             data.memberEmails is list && data.memberEmails.size() >= 1 && data.memberEmails.size() <= 10 &&
+             isValidInviteCode(data.inviteCode) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function householdKeys() {
+      return ['name', 'ownerUid', 'memberUids', 'memberEmails', 'inviteCode', 'createdAt', 'updatedAt'];
+    }
+
+    function isValidInvite(data) {
+      return data.householdId is string && isValidId(data.householdId) &&
+             data.householdName is string && data.householdName.size() >= 1 && data.householdName.size() <= 80 &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function inviteKeys() {
+      return ['householdId', 'householdName', 'ownerUid', 'createdAt', 'updatedAt'];
+    }
+
+    match /householdInvites/{inviteCode} {
+      allow list: if false;
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
+
+      allow create: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().keys().hasAll(inviteKeys()) &&
+                       incoming().keys().hasOnly(inviteKeys()) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidInvite(incoming());
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       isValidInviteCode(inviteCode) &&
+                       existing().ownerUid == request.auth.uid;
+    }
+
+    match /households/{householdId} {
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow get: if isSignedIn() && isValidId(householdId) && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().memberUids.size() == 1 &&
+                       incoming().memberUids[0] == request.auth.uid &&
+                       incoming().keys().hasAll(householdKeys()) &&
+                       incoming().keys().hasOnly(householdKeys()) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidHousehold(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       isValidHousehold(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         // Owner updates name or regenerates invite code
+                         (
+                           request.auth.uid == existing().ownerUid &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'inviteCode', 'updatedAt'])
+                         ) ||
+                         // New member joins using an active invite code matching this household
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           existing().memberUids.size() < 10 &&
+                           incoming().name == existing().name &&
+                           incoming().inviteCode == existing().inviteCode &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberEmails', 'updatedAt']) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           request.auth.uid in incoming().memberUids &&
+                           exists(/databases/$(database)/documents/householdInvites/$(existing().inviteCode)) &&
+                           get(/databases/$(database)/documents/householdInvites/$(existing().inviteCode)).data.householdId == householdId
+                         ) ||
+                         // Non-owner member leaves the household
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           request.auth.uid != existing().ownerUid &&
+                           incoming().name == existing().name &&
+                           incoming().inviteCode == existing().inviteCode &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberEmails', 'updatedAt']) &&
+                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                           !(request.auth.uid in incoming().memberUids) &&
+                           existing().memberUids.hasAll(incoming().memberUids)
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(householdId) &&
+                       request.auth.uid == existing().ownerUid;
+
+      match /receipts/{receiptId} {
+        allow list: if isHouseholdMember(householdId);
+        allow get: if isHouseholdMember(householdId) && isValidId(receiptId);
+
+        allow create: if isHouseholdMember(householdId) &&
+                         isValidId(receiptId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(requiredReceiptKeys()) &&
+                         incoming().keys().hasOnly(allowedReceiptKeys()) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidReceipt(incoming());
+
+        allow update: if isHouseholdMember(householdId) &&
+                         isValidReceipt(incoming()) &&
+                         isValidId(receiptId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().source == existing().source &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(mutableReceiptKeys());
+
+        allow delete: if isHouseholdMember(householdId) && isValidId(receiptId);
+      }
+
+      match /receiptImages/{receiptId} {
+        allow list: if false;
+        allow get: if isHouseholdMember(householdId) && isValidId(receiptId);
+
+        allow create: if isHouseholdMember(householdId) &&
+                         isValidId(receiptId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(receiptImageKeys()) &&
+                         incoming().keys().hasOnly(receiptImageKeys()) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidReceiptImage(incoming());
+
+        allow update: if isHouseholdMember(householdId) &&
+                         isValidReceiptImage(incoming()) &&
+                         isValidId(receiptId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(mutableReceiptImageKeys());
+
+        allow delete: if isHouseholdMember(householdId) && isValidId(receiptId);
+      }
+
+      match /vehicles/{vehicleId} {
+        allow list: if isHouseholdMember(householdId);
+        allow get: if isHouseholdMember(householdId) && isValidId(vehicleId);
+
+        allow create: if isHouseholdMember(householdId) &&
+                         isValidId(vehicleId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(vehicleKeys()) &&
+                         incoming().keys().hasOnly(vehicleKeys()) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidVehicle(incoming());
+
+        allow update: if isHouseholdMember(householdId) &&
+                         isValidVehicle(incoming()) &&
+                         isValidId(vehicleId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(mutableVehicleKeys());
+
+        allow delete: if isHouseholdMember(householdId) && isValidId(vehicleId);
+      }
+
+      match /cardProfiles/{cardId} {
+        allow list: if isHouseholdMember(householdId);
+        allow get: if isHouseholdMember(householdId) && isValidId(cardId);
+
+        allow create: if isHouseholdMember(householdId) &&
+                         isValidId(cardId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(cardProfileKeys()) &&
+                         incoming().keys().hasOnly(cardProfileKeys()) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidCardProfile(incoming());
+
+        allow update: if isHouseholdMember(householdId) &&
+                         isValidCardProfile(incoming()) &&
+                         isValidId(cardId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(mutableCardProfileKeys());
+
+        allow delete: if isHouseholdMember(householdId) && isValidId(cardId);
+      }
+    }
+  }
+}

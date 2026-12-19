@@ -1,0 +1,715 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DirectionsTransit
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ShoppingBasket
+import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.Receipt
+import com.example.data.ReceiptSource
+import com.example.data.ReceiptType
+import com.example.data.formatCurrency
+import com.example.data.formatDisplayDate
+import com.example.data.formatDistance
+import com.example.data.formatFuelPrice
+import com.example.data.formatFuelVolume
+import com.example.data.formatMonthYearLabel
+import com.example.data.VaultGroup
+import com.example.ui.components.vaultGroupColor
+import com.example.ui.GasSortMode
+import com.example.ui.GrocerySortMode
+import com.example.ui.LedgerUiState
+import com.example.ui.ReceiptFilter
+import com.example.ui.TransitSortMode
+import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldPine
+import com.example.ui.theme.EmeraldPineDeep
+import com.example.ui.theme.FuelAmber
+import com.example.ui.theme.FuelAmberSoft
+import com.example.ui.theme.GrocerySage
+import com.example.ui.theme.GrocerySageSoft
+import com.example.ui.theme.TransitBlue
+import com.example.ui.theme.TransitBlueSoft
+import com.example.ui.theme.monoAmountStyle
+
+@Composable
+fun LedgerScreen(
+    uiState: LedgerUiState,
+    userEmail: String?,
+    searchQuery: String,
+    selectedFilter: ReceiptFilter,
+    gasSortMode: GasSortMode,
+    grocerySortMode: GrocerySortMode,
+    transitSortMode: TransitSortMode = TransitSortMode.DATE,
+    onSearchChange: (String) -> Unit,
+    onFilterChange: (ReceiptFilter) -> Unit,
+    onGasSortChange: (GasSortMode) -> Unit,
+    onGrocerySortChange: (GrocerySortMode) -> Unit,
+    onTransitSortChange: (TransitSortMode) -> Unit = {},
+    onOpenScan: () -> Unit,
+    onManualAdd: () -> Unit,
+    onOpenReceipt: (Receipt) -> Unit,
+    onOpenHousehold: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onSignOut: () -> Unit,
+    activeHouseholdName: String? = null,
+    vaultGroups: List<VaultGroup> = emptyList(),
+    selectedGroupId: String? = null,
+    onSelectGroupId: (String?) -> Unit = {},
+    filterAndSort: (List<Receipt>, ReceiptFilter, String, GasSortMode, GrocerySortMode, String?, TransitSortMode) -> List<Receipt>,
+    modifier: Modifier = Modifier
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        when (uiState) {
+            is LedgerUiState.Loading -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Syncing your receipt ledger…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            is LedgerUiState.Error -> {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(20.dp), modifier = Modifier.widthIn(max = 420.dp)) {
+                        Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Couldn't load receipts", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(uiState.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer, textAlign = TextAlign.Center)
+                        }
+                    }
+                }
+            }
+
+            is LedgerUiState.Success -> {
+                val allReceipts = uiState.receipts
+                val activeGroupFilter = if (activeHouseholdName.isNullOrBlank()) selectedGroupId else null
+                val filtered = remember(allReceipts, selectedFilter, searchQuery, gasSortMode, grocerySortMode, transitSortMode, activeGroupFilter) {
+                    filterAndSort(allReceipts, selectedFilter, searchQuery, gasSortMode, grocerySortMode, activeGroupFilter, transitSortMode)
+                }
+                val totalSpend = remember(allReceipts) { allReceipts.sumOf { it.total } }
+                val gasSpend = remember(allReceipts) { allReceipts.filter { it.parsedType == ReceiptType.GAS }.sumOf { it.total } }
+                val grocerySpend = remember(allReceipts) { allReceipts.filter { it.parsedType == ReceiptType.GROCERY }.sumOf { it.total } }
+                val transitSpend = remember(allReceipts) { allReceipts.filter { it.parsedType == ReceiptType.TRANSIT }.sumOf { it.total } }
+
+                // Compute optional group label for Gas/Grocery/Transit sorting modes
+                val groupedSections: List<Pair<String, List<Receipt>>>? = remember(filtered, selectedFilter, gasSortMode, grocerySortMode, transitSortMode) {
+                    when {
+                        selectedFilter == ReceiptFilter.GAS && gasSortMode in listOf(GasSortMode.REGION, GasSortMode.PROVINCE_STATE, GasSortMode.COUNTRY) -> {
+                            filtered.groupBy { r ->
+                                when (gasSortMode) {
+                                    GasSortMode.REGION -> r.region.ifBlank { "No Region Set" }
+                                    GasSortMode.PROVINCE_STATE -> r.provinceState.ifBlank { "No Province/State" }
+                                    GasSortMode.COUNTRY -> r.country.ifBlank { "No Country Set" }
+                                    else -> ""
+                                }
+                            }.entries.toList().map { it.key to it.value }
+                        }
+                        selectedFilter == ReceiptFilter.GROCERY && grocerySortMode != GrocerySortMode.DATE -> {
+                            filtered.groupBy { r ->
+                                when (grocerySortMode) {
+                                    GrocerySortMode.YEAR -> r.yearString.ifBlank { "Unknown Year" }
+                                    GrocerySortMode.MONTH -> formatMonthYearLabel(r.yearMonthString).ifBlank { "Unknown Month" }
+                                    GrocerySortMode.SEASON -> r.season.label
+                                    GrocerySortMode.STORE -> r.merchantName.ifBlank { "Unknown Store" }
+                                    GrocerySortMode.REGION -> r.region.ifBlank { "No Region Set" }
+                                    GrocerySortMode.BUYER -> if (r.buyerInitials.isNotBlank()) "${r.buyerInitials}${if (r.buyerName.isNotBlank()) " — ${r.buyerName}" else ""}" else "Unassigned"
+                                    else -> ""
+                                }
+                            }.entries.toList().map { it.key to it.value }
+                        }
+                        selectedFilter == ReceiptFilter.TRANSIT && transitSortMode != TransitSortMode.DATE -> {
+                            filtered.groupBy { r ->
+                                when (transitSortMode) {
+                                    TransitSortMode.OPERATOR -> r.merchantName.ifBlank { "Unknown Provider" }
+                                    TransitSortMode.REGION -> r.region.ifBlank { "No Region Set" }
+                                    TransitSortMode.BUYER -> if (r.buyerInitials.isNotBlank()) "${r.buyerInitials}${if (r.buyerName.isNotBlank()) " — ${r.buyerName}" else ""}" else "Unassigned"
+                                    else -> ""
+                                }
+                            }.entries.toList().map { it.key to it.value }
+                        }
+                        else -> null
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().widthIn(max = 720.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Header
+                    item(key = "header") {
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Surface(shape = RoundedCornerShape(12.dp), color = EmeraldPine, modifier = Modifier.size(38.dp)) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.ic_snapledger_fg_1797611383260),
+                                        contentDescription = stringResource(R.string.cd_app_logo),
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Column {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall)
+                                        if (!activeHouseholdName.isNullOrBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                                modifier = Modifier
+                                                    .clickable(onClick = onOpenHousehold)
+                                                    .testTag("ledger_shared_badge")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.Groups,
+                                                        contentDescription = "Shared household",
+                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Shared",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    val sub = if (!activeHouseholdName.isNullOrBlank()) {
+                                        "${allReceipts.size} stored • $activeHouseholdName"
+                                    } else {
+                                        "${allReceipts.size} stored ${if (allReceipts.size == 1) "receipt" else "receipts"}"
+                                    }
+                                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            Box {
+                                IconButton(onClick = { menuExpanded = true }, modifier = Modifier.testTag("account_menu_button")) {
+                                    Icon(Icons.Rounded.AccountCircle, contentDescription = stringResource(R.string.cd_account_menu), modifier = Modifier.size(28.dp))
+                                }
+                                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                    if (!userEmail.isNullOrBlank()) {
+                                        DropdownMenuItem(text = { Text(userEmail, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = {}, enabled = false)
+                                    }
+                                    DropdownMenuItem(leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null) }, text = { Text("Vaults & Household") }, onClick = { menuExpanded = false; onOpenHousehold() })
+                                    DropdownMenuItem(leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) }, text = { Text("About SnapLedger") }, onClick = { menuExpanded = false; onOpenAbout() })
+                                    DropdownMenuItem(leadingIcon = { Icon(Icons.Rounded.Logout, contentDescription = null) }, text = { Text(if (userEmail == "Preview Mode") "Sign in with Google" else "Sign out") }, onClick = { menuExpanded = false; onSignOut() })
+                                }
+                            }
+                        }
+                    }
+
+                    // Summary Card
+                    item(key = "summary") { SpendSummaryCard(totalSpend, gasSpend, grocerySpend, transitSpend, allReceipts.size) }
+
+                    // Search, Category Filter & Dynamic Sort Bar
+                    if (allReceipts.isNotEmpty() || searchQuery.isNotBlank()) {
+                        item(key = "controls") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = onSearchChange,
+                                    placeholder = { Text("Search store, car, region, person, or item…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (searchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { onSearchChange("") }) {
+                                                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_clear_search))
+                                            }
+                                        }
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().testTag("ledger_search_input")
+                                )
+
+                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        ReceiptFilter.entries.forEach { filter ->
+                                            FilterChip(
+                                                selected = selectedFilter == filter,
+                                                onClick = { onFilterChange(filter) },
+                                                label = { Text(filter.label, maxLines = 1) },
+                                                leadingIcon = when (filter) {
+                                                    ReceiptFilter.GAS -> { { Icon(Icons.Rounded.LocalGasStation, contentDescription = null, modifier = Modifier.size(16.dp)) } }
+                                                    ReceiptFilter.GROCERY -> { { Icon(Icons.Rounded.ShoppingBasket, contentDescription = null, modifier = Modifier.size(16.dp)) } }
+                                                    ReceiptFilter.TRANSIT -> { { Icon(Icons.Rounded.DirectionsTransit, contentDescription = null, modifier = Modifier.size(16.dp)) } }
+                                                    ReceiptFilter.ALL -> null
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                                ),
+                                                modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
+                                            )
+                                        }
+                                    }
+                                    IconButton(onClick = onManualAdd, modifier = Modifier.testTag("manual_add_icon_button")) {
+                                        Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.manual_entry), tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+
+                                // Personal Sub-Group filter chips (Personal Vault mode)
+                                if (activeHouseholdName.isNullOrBlank() && vaultGroups.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        FilterChip(
+                                            selected = selectedGroupId == null,
+                                            onClick = { onSelectGroupId(null) },
+                                            label = { Text("All Personal") },
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        vaultGroups.forEach { grp ->
+                                            FilterChip(
+                                                selected = selectedGroupId == grp.id,
+                                                onClick = { onSelectGroupId(if (selectedGroupId == grp.id) null else grp.id) },
+                                                leadingIcon = {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(10.dp)
+                                                            .clip(CircleShape)
+                                                            .background(vaultGroupColor(grp.colorKey))
+                                                    )
+                                                },
+                                                label = { Text(grp.name) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = vaultGroupColor(grp.colorKey).copy(alpha = 0.16f)
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Context-aware Sort Chips for Gas or Grocery
+                                if (selectedFilter == ReceiptFilter.GAS) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.Sort, contentDescription = null, tint = FuelAmber, modifier = Modifier.size(18.dp))
+                                        GasSortMode.entries.forEach { mode ->
+                                            FilterChip(
+                                                selected = gasSortMode == mode,
+                                                onClick = { onGasSortChange(mode) },
+                                                label = { Text(mode.label) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = FuelAmberSoft,
+                                                    selectedLabelColor = FuelAmber
+                                                )
+                                            )
+                                        }
+                                    }
+                                } else if (selectedFilter == ReceiptFilter.GROCERY) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.Sort, contentDescription = null, tint = GrocerySage, modifier = Modifier.size(18.dp))
+                                        GrocerySortMode.entries.forEach { mode ->
+                                            FilterChip(
+                                                selected = grocerySortMode == mode,
+                                                onClick = { onGrocerySortChange(mode) },
+                                                label = { Text(mode.label) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = GrocerySageSoft,
+                                                    selectedLabelColor = GrocerySage
+                                                )
+                                            )
+                                        }
+                                    }
+                                } else if (selectedFilter == ReceiptFilter.TRANSIT) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.Sort, contentDescription = null, tint = TransitBlue, modifier = Modifier.size(18.dp))
+                                        TransitSortMode.entries.forEach { mode ->
+                                            FilterChip(
+                                                selected = transitSortMode == mode,
+                                                onClick = { onTransitSortChange(mode) },
+                                                label = { Text(mode.label) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = TransitBlueSoft,
+                                                    selectedLabelColor = TransitBlue
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Content
+                    if (allReceipts.isEmpty()) {
+                        item(key = "empty_all") {
+                            EmptyLedgerCard(stringResource(R.string.empty_title), stringResource(R.string.empty_subtitle), true, onOpenScan, onManualAdd)
+                        }
+                    } else if (filtered.isEmpty()) {
+                        item(key = "empty_filtered") {
+                            EmptyLedgerCard(stringResource(R.string.empty_filter_title), stringResource(R.string.empty_filter_subtitle), false, onOpenScan, onManualAdd)
+                        }
+                    } else if (groupedSections != null) {
+                        groupedSections.forEach { (groupTitle, groupItems) ->
+                            val groupTotal = groupItems.sumOf { it.total }
+                            item(key = "grp_$groupTitle") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp, end = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "$groupTitle (${groupItems.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = formatCurrency(groupTotal),
+                                        style = monoAmountStyle(13.5f, FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            items(items = groupItems, key = { it.id }) { receipt ->
+                                ReceiptCardRow(receipt = receipt, onClick = { onOpenReceipt(receipt) })
+                            }
+                        }
+                    } else {
+                        item(key = "list_label") {
+                            Text(
+                                text = "Receipts (${filtered.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+                            )
+                        }
+                        items(items = filtered, key = { it.id }) { receipt ->
+                            AnimatedVisibility(visible = true, enter = fadeIn(animationSpec = spring())) {
+                                ReceiptCardRow(receipt = receipt, onClick = { onOpenReceipt(receipt) })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpendSummaryCard(
+    totalSpend: Double,
+    gasSpend: Double,
+    grocerySpend: Double,
+    transitSpend: Double,
+    receiptCount: Int
+) {
+    val gasFraction = if (totalSpend > 0.0) (gasSpend / totalSpend).toFloat().coerceIn(0f, 1f) else 0f
+    val groceryFraction = if (totalSpend > 0.0) (grocerySpend / totalSpend).toFloat().coerceIn(0f, 1f) else 0f
+    val transitFraction = if (totalSpend > 0.0) (transitSpend / totalSpend).toFloat().coerceIn(0f, 1f) else 0f
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Brush.linearGradient(listOf(EmeraldPine, EmeraldPineDeep)))
+            .padding(20.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                Column {
+                    Text("TOTAL TRACKED SPEND", style = MaterialTheme.typography.labelSmall, color = EmeraldBright.copy(alpha = 0.85f))
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(formatCurrency(totalSpend), style = monoAmountStyle(30f, FontWeight.Bold), color = Color.White)
+                }
+                Surface(shape = RoundedCornerShape(12.dp), color = Color.White.copy(alpha = 0.12f)) {
+                    Text("$receiptCount saved", style = MaterialTheme.typography.labelMedium, color = Color.White, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                }
+            }
+            Box(modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f))) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (gasFraction > 0f) Box(modifier = Modifier.weight(gasFraction).fillMaxHeight().background(FuelAmber))
+                    if (groceryFraction > 0f) Box(modifier = Modifier.weight(groceryFraction).fillMaxHeight().background(EmeraldBright))
+                    if (transitFraction > 0f) Box(modifier = Modifier.weight(transitFraction).fillMaxHeight().background(TransitBlue))
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(FuelAmber))
+                        Text("Gas", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.78f), maxLines = 1)
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(formatCurrency(gasSpend), style = monoAmountStyle(14.5f, FontWeight.SemiBold), color = Color.White, maxLines = 1)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(EmeraldBright))
+                        Text("Groceries", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.78f), maxLines = 1)
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(formatCurrency(grocerySpend), style = monoAmountStyle(14.5f, FontWeight.SemiBold), color = Color.White, maxLines = 1)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(TransitBlue))
+                        Text("Transit", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.78f), maxLines = 1)
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(formatCurrency(transitSpend), style = monoAmountStyle(14.5f, FontWeight.SemiBold), color = Color.White, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReceiptCardRow(receipt: Receipt, onClick: () -> Unit) {
+    val isGas = receipt.parsedType == ReceiptType.GAS
+    val isTransit = receipt.parsedType == ReceiptType.TRANSIT
+    val badgeBg = when (receipt.parsedType) {
+        ReceiptType.GAS -> FuelAmberSoft
+        ReceiptType.GROCERY -> GrocerySageSoft
+        ReceiptType.TRANSIT -> TransitBlueSoft
+    }
+    val badgeTint = when (receipt.parsedType) {
+        ReceiptType.GAS -> FuelAmber
+        ReceiptType.GROCERY -> GrocerySage
+        ReceiptType.TRANSIT -> TransitBlue
+    }
+    val icon = when (receipt.parsedType) {
+        ReceiptType.GAS -> Icons.Rounded.LocalGasStation
+        ReceiptType.GROCERY -> Icons.Rounded.ShoppingBasket
+        ReceiptType.TRANSIT -> Icons.Rounded.DirectionsTransit
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .testTag("receipt_item_card_${receipt.id}")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(modifier = Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(badgeBg), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = receipt.parsedType.displayLabel, tint = badgeTint, modifier = Modifier.size(22.dp))
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = receipt.merchantName.ifBlank { "Untitled Receipt" },
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (receipt.buyerInitials.isNotBlank()) {
+                        Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                            Text(
+                                text = receipt.buyerInitials,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                    if (receipt.hasImage) {
+                        Icon(Icons.Rounded.Image, contentDescription = "Has saved receipt photo", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
+                    }
+                    if (receipt.parsedSource == ReceiptSource.AI_SCAN) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = "AI Scanned", tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(13.dp))
+                    }
+                }
+
+                val metaText = if (isGas) {
+                    buildList {
+                        add(formatDisplayDate(receipt.purchaseDate))
+                        if (receipt.effectiveFuelVolume > 0.0) add(formatFuelVolume(receipt.effectiveFuelVolume, receipt.parsedFuelUnit))
+                        if (receipt.odometer > 0.0) add("${formatDistance(receipt.odometer, receipt.parsedDistanceUnit)} odo")
+                        if (receipt.distanceTraveled > 0.0) add("${formatDistance(receipt.distanceTraveled, receipt.parsedDistanceUnit)} trip")
+                    }.joinToString(" • ")
+                } else {
+                    buildList {
+                        add(formatDisplayDate(receipt.purchaseDate))
+                        val count = receipt.lineItems.size
+                        if (count > 0) add("$count ${if (count == 1) "item" else "items"}")
+                        if (receipt.cardLast4.isNotBlank()) add("••${receipt.cardLast4}")
+                        else if (receipt.paymentMethod.isNotBlank()) add(receipt.paymentMethod)
+                    }.joinToString(" • ")
+                }
+                Text(metaText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+                val subTag = buildList {
+                    if (isGas && receipt.vehicleName.isNotBlank()) add(receipt.vehicleName)
+                    if (isTransit && receipt.notes.isNotBlank()) add(receipt.notes.lineSequence().first().take(48))
+                    if (receipt.locationSummary.isNotBlank()) add(receipt.locationSummary)
+                    if (!isGas) add(receipt.season.label)
+                }.joinToString(" • ")
+                if (subTag.isNotBlank()) {
+                    Text(subTag, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
+            Column(horizontalAlignment = Alignment.End) {
+                Text(formatCurrency(receipt.total), style = monoAmountStyle(15.5f, FontWeight.Bold))
+                if (isGas && receipt.effectivePricePerUnit > 0.0) {
+                    Text(formatFuelPrice(receipt.effectivePricePerUnit, receipt.parsedFuelUnit), style = MaterialTheme.typography.labelSmall, color = badgeTint)
+                } else {
+                    Text(receipt.parsedType.displayLabel, style = MaterialTheme.typography.labelSmall, color = badgeTint)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyLedgerCard(title: String, subtitle: String, showArtwork: Boolean, onScan: () -> Unit, onManualAdd: () -> Unit) {
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (showArtwork) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_empty_receipts_1797611388882),
+                    contentDescription = stringResource(R.string.cd_empty_receipts),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(width = 210.dp, height = 156.dp).clip(RoundedCornerShape(18.dp))
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+            }
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            if (showArtwork) {
+                Spacer(modifier = Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = onManualAdd, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f).height(48.dp).testTag("empty_manual_add_button")) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Manual")
+                    }
+                    Button(onClick = onScan, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary), modifier = Modifier.weight(1f).height(48.dp).testTag("empty_scan_button")) {
+                        Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Scan OCR")
+                    }
+                }
+            }
+        }
+    }
+}

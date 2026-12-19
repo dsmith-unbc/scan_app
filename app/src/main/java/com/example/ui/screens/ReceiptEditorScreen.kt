@@ -1,0 +1,1835 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.DirectionsTransit
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ShoppingBasket
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.CardProfile
+import com.example.data.DistanceUnit
+import com.example.data.FUEL_GRADES
+import com.example.data.FuelUnit
+import com.example.data.GROCERY_CATEGORIES
+import com.example.data.KM_PER_MILE
+import com.example.data.Receipt
+import com.example.data.ReceiptLineItem
+import com.example.data.ReceiptSource
+import com.example.data.ReceiptType
+import com.example.data.SaveDestination
+import com.example.data.TARGET_GROUP_PREFIX
+import com.example.data.TARGET_PERSONAL
+import com.example.data.TARGET_SHARED
+import com.example.data.VaultGroup
+import com.example.data.Vehicle
+import com.example.data.findNextOdometerReceipt
+import com.example.data.findPreviousOdometerReceipt
+import com.example.data.formatCurrency
+import com.example.data.formatDisplayDate
+import com.example.data.formatDistance
+import com.example.data.groupTargetToken
+import com.example.data.parseGroupIdFromToken
+import com.example.data.resolveSaveDestination
+import com.example.data.roundCurrency
+import com.example.data.sanitizeCardLast4
+import com.example.data.sanitizeIsoDate
+import com.example.export.ExcelExporter
+import com.example.ui.components.FullScreenReceiptPhotoDialog
+import com.example.ui.components.ReceiptPhotoCard
+import com.example.ui.components.vaultGroupColor
+import com.example.ui.theme.FuelAmber
+import com.example.ui.theme.FuelAmberSoft
+import com.example.ui.theme.GrocerySage
+import com.example.ui.theme.GrocerySageSoft
+import com.example.ui.theme.TransitBlue
+import com.example.ui.theme.TransitBlueSoft
+import com.example.ui.theme.monoAmountStyle
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ReceiptEditorScreen(
+    initialReceipt: Receipt,
+    isNew: Boolean,
+    isSaving: Boolean,
+    vehicles: List<Vehicle>,
+    cardProfiles: List<CardProfile>,
+    allReceipts: List<Receipt> = emptyList(),
+    householdName: String? = null,
+    isViewingShared: Boolean = false,
+    vaultGroups: List<VaultGroup> = emptyList(),
+    defaultTargetsProvider: (ReceiptType) -> Set<String> = { setOf(TARGET_PERSONAL) },
+    initialImageBytes: ByteArray? = null,
+    onLoadStoredImage: suspend (String) -> ByteArray? = { null },
+    onCompressPickedImage: (Uri, (ByteArray?) -> Unit) -> Unit = { _, cb -> cb(null) },
+    onQuickSaveCard: (CardProfile) -> Unit,
+    onSave: (Receipt, ByteArray?, Boolean, SaveDestination, Boolean) -> Unit,
+    onDelete: (String) -> Unit,
+    onBack: () -> Unit,
+    onMessage: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var currentImageBytes by remember(initialReceipt) { mutableStateOf(initialImageBytes) }
+    var pendingNewImageBytes by remember(initialReceipt) { mutableStateOf(if (isNew) initialImageBytes else null) }
+    var imageRemoved by remember(initialReceipt) { mutableStateOf(false) }
+    var isLoadingImage by remember(initialReceipt) { mutableStateOf(false) }
+    var showFullPhoto by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialReceipt.id, initialReceipt.hasImage) {
+        if (currentImageBytes == null && !imageRemoved && initialReceipt.hasImage && initialReceipt.id.isNotBlank()) {
+            isLoadingImage = true
+            currentImageBytes = onLoadStoredImage(initialReceipt.id)
+            isLoadingImage = false
+        }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            isLoadingImage = true
+            onCompressPickedImage(uri) { compressed ->
+                isLoadingImage = false
+                if (compressed != null) {
+                    currentImageBytes = compressed
+                    pendingNewImageBytes = compressed
+                    imageRemoved = false
+                }
+            }
+        }
+    }
+
+    var receiptType by remember(initialReceipt) { mutableStateOf(initialReceipt.parsedType) }
+    val hasHousehold = !householdName.isNullOrBlank()
+    var selectedDestinations by remember(initialReceipt) {
+        mutableStateOf(
+            if (isNew) {
+                defaultTargetsProvider(initialReceipt.parsedType)
+            } else if (!isViewingShared) {
+                buildSet {
+                    add(TARGET_PERSONAL)
+                    initialReceipt.groupIds.forEach { gid ->
+                        if (vaultGroups.any { it.id == gid }) add(groupTargetToken(gid))
+                    }
+                }
+            } else {
+                setOf(TARGET_SHARED)
+            }
+        )
+    }
+    var destinationsManuallyChanged by remember(initialReceipt) { mutableStateOf(false) }
+    var alsoCopyToOtherScope by remember(initialReceipt) { mutableStateOf(false) }
+    var merchantName by remember(initialReceipt) { mutableStateOf(initialReceipt.merchantName) }
+    var purchaseDate by remember(initialReceipt) { mutableStateOf(sanitizeIsoDate(initialReceipt.purchaseDate)) }
+    var subtotalText by remember(initialReceipt) {
+        mutableStateOf(if (initialReceipt.subtotal > 0.0) formatPlainDecimal(initialReceipt.subtotal) else "")
+    }
+    var taxText by remember(initialReceipt) {
+        mutableStateOf(if (initialReceipt.tax > 0.0) formatPlainDecimal(initialReceipt.tax) else "")
+    }
+    var totalText by remember(initialReceipt) {
+        mutableStateOf(if (initialReceipt.total > 0.0) formatPlainDecimal(initialReceipt.total) else "")
+    }
+    var paymentMethod by remember(initialReceipt) { mutableStateOf(initialReceipt.paymentMethod) }
+    var cardLast4 by remember(initialReceipt) { mutableStateOf(initialReceipt.cardLast4) }
+    var buyerInitials by remember(initialReceipt) { mutableStateOf(initialReceipt.buyerInitials) }
+    var buyerName by remember(initialReceipt) { mutableStateOf(initialReceipt.buyerName) }
+    var autoMatchedCard by remember(initialReceipt) {
+        mutableStateOf(cardProfiles.firstOrNull { it.cardLast4 == sanitizeCardLast4(initialReceipt.cardLast4) && initialReceipt.cardLast4.isNotBlank() })
+    }
+
+    var merchantAddress by remember(initialReceipt) { mutableStateOf(initialReceipt.merchantAddress) }
+    var region by remember(initialReceipt) { mutableStateOf(initialReceipt.region) }
+    var provinceState by remember(initialReceipt) { mutableStateOf(initialReceipt.provinceState) }
+    var country by remember(initialReceipt) { mutableStateOf(initialReceipt.country) }
+    var notes by remember(initialReceipt) { mutableStateOf(initialReceipt.notes) }
+
+    // Gas fields
+    var selectedVehicleId by remember(initialReceipt) { mutableStateOf(initialReceipt.vehicleId) }
+    var selectedVehicleName by remember(initialReceipt) { mutableStateOf(initialReceipt.vehicleName) }
+    var fuelUnit by remember(initialReceipt) { mutableStateOf(initialReceipt.parsedFuelUnit) }
+    var distanceUnit by remember(initialReceipt) { mutableStateOf(initialReceipt.parsedDistanceUnit) }
+    var volumeText by remember(initialReceipt) {
+        val v = initialReceipt.effectiveFuelVolume
+        mutableStateOf(if (v > 0.0) formatPlainDecimal(v, 3) else "")
+    }
+    var priceUnitText by remember(initialReceipt) {
+        val p = initialReceipt.effectivePricePerUnit
+        mutableStateOf(if (p > 0.0) formatPlainDecimal(p, 3) else "")
+    }
+    var fuelGrade by remember(initialReceipt) { mutableStateOf(initialReceipt.fuelGrade) }
+    var odometerText by remember(initialReceipt) {
+        mutableStateOf(
+            if (initialReceipt.odometer > 0.0) formatPlainDecimal(initialReceipt.odometer, 1) else ""
+        )
+    }
+    var distanceTraveledText by remember(initialReceipt) {
+        mutableStateOf(
+            if (initialReceipt.distanceTraveled > 0.0) formatPlainDecimal(initialReceipt.distanceTraveled, 1) else ""
+        )
+    }
+
+    // Grocery line items
+    val lineItems = remember(initialReceipt) {
+        mutableStateListOf<ReceiptLineItem>().apply { addAll(initialReceipt.lineItems) }
+    }
+
+    var validationError by remember { mutableStateOf<String?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+    var editingItemIndex by remember { mutableStateOf<Int?>(null) }
+    var showAddItemDialog by remember { mutableStateOf(false) }
+
+    fun applyCardLookup(digits: String) {
+        cardLast4 = digits
+        val matched = if (digits.length == 4) {
+            cardProfiles.firstOrNull { it.cardLast4 == digits }
+        } else null
+        autoMatchedCard = matched
+        if (matched != null) {
+            buyerInitials = matched.personInitials
+            buyerName = matched.personName
+            if (paymentMethod.isBlank() && matched.cardLabel.isNotBlank()) {
+                paymentMethod = matched.cardLabel
+            }
+        }
+    }
+
+    fun buildCurrentReceipt(): Receipt {
+        val subtotal = subtotalText.toDoubleOrNull()?.coerceIn(0.0, 100000.0) ?: 0.0
+        val tax = taxText.toDoubleOrNull()?.coerceIn(0.0, 100000.0) ?: 0.0
+        val total = totalText.toDoubleOrNull()?.coerceIn(0.0, 100000.0) ?: (subtotal + tax)
+        val volume = volumeText.toDoubleOrNull()?.coerceIn(0.0, 2000.0) ?: 0.0
+        val pricePerUnit = priceUnitText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
+        val odometer = odometerText.toDoubleOrNull()?.coerceIn(0.0, 3_000_000.0) ?: 0.0
+        val distanceTraveled = distanceTraveledText.toDoubleOrNull()?.coerceIn(0.0, 50_000.0) ?: 0.0
+        return initialReceipt.copy(
+            merchantName = merchantName.trim(),
+            receiptType = receiptType.wireValue,
+            purchaseDate = sanitizeIsoDate(purchaseDate),
+            subtotal = subtotal.roundCurrency(2),
+            tax = tax.roundCurrency(2),
+            total = total.roundCurrency(2),
+            paymentMethod = paymentMethod.trim(),
+            cardLast4 = sanitizeCardLast4(cardLast4),
+            buyerInitials = buyerInitials.trim().uppercase(Locale.US),
+            buyerName = buyerName.trim(),
+            merchantAddress = merchantAddress.trim(),
+            region = region.trim(),
+            provinceState = provinceState.trim(),
+            country = country.trim(),
+            notes = notes.trim(),
+            fuelUnit = fuelUnit.wireValue,
+            distanceUnit = distanceUnit.wireValue,
+            fuelVolume = if (receiptType == ReceiptType.GAS) volume.roundCurrency(3) else 0.0,
+            pricePerUnit = if (receiptType == ReceiptType.GAS) pricePerUnit.roundCurrency(3) else 0.0,
+            gallons = if (receiptType == ReceiptType.GAS && fuelUnit == FuelUnit.GAL) volume.roundCurrency(3) else initialReceipt.gallons,
+            pricePerGallon = if (receiptType == ReceiptType.GAS && fuelUnit == FuelUnit.GAL) pricePerUnit.roundCurrency(3) else initialReceipt.pricePerGallon,
+            fuelGrade = if (receiptType == ReceiptType.GAS) fuelGrade.trim() else "",
+            odometer = if (receiptType == ReceiptType.GAS) odometer.roundCurrency(1) else 0.0,
+            distanceTraveled = if (receiptType == ReceiptType.GAS) distanceTraveled.roundCurrency(1) else 0.0,
+            vehicleId = if (receiptType == ReceiptType.GAS) selectedVehicleId else "",
+            vehicleName = if (receiptType == ReceiptType.GAS) selectedVehicleName else "",
+            lineItems = lineItems.toList(),
+            groupIds = if (!isViewingShared) {
+                selectedDestinations.mapNotNull { parseGroupIdFromToken(it) }.distinct().take(20)
+            } else {
+                initialReceipt.groupIds
+            }
+        )
+    }
+
+    val hasUnsavedChanges = run {
+        if (isNew) {
+            initialReceipt.parsedSource == ReceiptSource.AI_SCAN ||
+                merchantName.isNotBlank() ||
+                totalText.isNotBlank() ||
+                subtotalText.isNotBlank() ||
+                taxText.isNotBlank() ||
+                notes.isNotBlank() ||
+                lineItems.isNotEmpty() ||
+                odometerText.isNotBlank() ||
+                distanceTraveledText.isNotBlank() ||
+                volumeText.isNotBlank() ||
+                priceUnitText.isNotBlank() ||
+                cardLast4.isNotBlank() ||
+                paymentMethod.isNotBlank() ||
+                selectedVehicleId.isNotBlank() ||
+                receiptType != initialReceipt.parsedType ||
+                sanitizeIsoDate(purchaseDate) != sanitizeIsoDate(initialReceipt.purchaseDate)
+        } else {
+            val current = buildCurrentReceipt()
+            val initSubtotal = initialReceipt.subtotal.roundCurrency(2)
+            val initTax = initialReceipt.tax.roundCurrency(2)
+            val initTotal = initialReceipt.total.roundCurrency(2)
+            val initType = initialReceipt.parsedType
+            val initFuelUnit = initialReceipt.parsedFuelUnit
+            val initDistUnit = initialReceipt.parsedDistanceUnit
+            val initVol = if (initType == ReceiptType.GAS) initialReceipt.effectiveFuelVolume.roundCurrency(3) else 0.0
+            val initPpu = if (initType == ReceiptType.GAS) initialReceipt.effectivePricePerUnit.roundCurrency(3) else 0.0
+            val initOdo = if (initType == ReceiptType.GAS) initialReceipt.odometer.roundCurrency(1) else 0.0
+            val initTrip = if (initType == ReceiptType.GAS) initialReceipt.distanceTraveled.roundCurrency(1) else 0.0
+
+            val photoChanged = pendingNewImageBytes != null || imageRemoved
+            photoChanged ||
+                current.receiptType != initType.wireValue ||
+                current.merchantName != initialReceipt.merchantName.trim() ||
+                current.purchaseDate != sanitizeIsoDate(initialReceipt.purchaseDate) ||
+                current.subtotal != initSubtotal ||
+                current.tax != initTax ||
+                current.total != initTotal ||
+                current.paymentMethod != initialReceipt.paymentMethod.trim() ||
+                current.cardLast4 != sanitizeCardLast4(initialReceipt.cardLast4) ||
+                current.buyerInitials != initialReceipt.buyerInitials.trim().uppercase(Locale.US) ||
+                current.buyerName != initialReceipt.buyerName.trim() ||
+                current.merchantAddress != initialReceipt.merchantAddress.trim() ||
+                current.region != initialReceipt.region.trim() ||
+                current.provinceState != initialReceipt.provinceState.trim() ||
+                current.country != initialReceipt.country.trim() ||
+                current.notes != initialReceipt.notes.trim() ||
+                current.fuelUnit != initFuelUnit.wireValue ||
+                current.distanceUnit != initDistUnit.wireValue ||
+                current.fuelVolume != initVol ||
+                current.pricePerUnit != initPpu ||
+                current.fuelGrade != (if (initType == ReceiptType.GAS) initialReceipt.fuelGrade.trim() else "") ||
+                current.odometer != initOdo ||
+                current.distanceTraveled != initTrip ||
+                current.vehicleId != (if (initType == ReceiptType.GAS) initialReceipt.vehicleId else "") ||
+                current.lineItems != initialReceipt.lineItems ||
+                (!isViewingShared && current.groupIds.toSet() != initialReceipt.groupIds.toSet()) ||
+                alsoCopyToOtherScope
+        }
+    }
+
+    fun requestBack() {
+        if (isSaving) return
+        if (hasUnsavedChanges) {
+            showDiscardConfirm = true
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler(enabled = !isSaving, onBack = { requestBack() })
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .displayCutoutPadding()
+            .navigationBarsPadding()
+            .imePadding(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 680.dp)
+        ) {
+            // Top Header
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                ) {
+                    IconButton(
+                        onClick = { requestBack() },
+                        modifier = Modifier.testTag("editor_back_button")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (isNew) "Review Receipt" else "Receipt Details",
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (initialReceipt.parsedSource == ReceiptSource.AI_SCAN) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "AI OCR",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = if (isNew) "Verify extracted fields before saving" else "Edit or export this receipt",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (!isNew) {
+                    IconButton(
+                        onClick = {
+                            val current = buildCurrentReceipt()
+                            scope.launch {
+                                ExcelExporter.exportToShareUri(
+                                    context = context,
+                                    receipts = listOf(current),
+                                    vehicles = vehicles,
+                                    scopeLabel = current.merchantName.take(20)
+                                ).onSuccess { uri ->
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = ExcelExporter.XLSX_MIME_TYPE
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(intent, "Share Receipt Excel"))
+                                }.onFailure { err ->
+                                    onMessage(err.localizedMessage ?: "Export failed")
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("editor_share_xlsx_button")
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Share Excel file")
+                    }
+                    IconButton(
+                        onClick = { showDeleteConfirm = true },
+                        modifier = Modifier.testTag("editor_delete_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.DeleteOutline,
+                            contentDescription = stringResource(R.string.cd_delete_receipt),
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+            }
+
+            // Scrollable Form
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                if (validationError != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = validationError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                // Saved Receipt Photo Copy
+                ReceiptPhotoCard(
+                    imageBytes = currentImageBytes,
+                    isLoading = isLoadingImage,
+                    onViewFull = { if (currentImageBytes != null) showFullPhoto = true },
+                    onAttachOrReplace = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onRemove = {
+                        currentImageBytes = null
+                        pendingNewImageBytes = null
+                        imageRemoved = true
+                    }
+                )
+
+                // Category Toggle
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    ReceiptType.entries.forEachIndexed { index, type ->
+                        SegmentedButton(
+                            selected = receiptType == type,
+                            onClick = {
+                                receiptType = type
+                                if (isNew && !destinationsManuallyChanged) {
+                                    selectedDestinations = defaultTargetsProvider(type)
+                                }
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index, ReceiptType.entries.size),
+                            icon = {
+                                Icon(
+                                    imageVector = when (type) {
+                                        ReceiptType.GAS -> Icons.Rounded.LocalGasStation
+                                        ReceiptType.GROCERY -> Icons.Rounded.ShoppingBasket
+                                        ReceiptType.TRANSIT -> Icons.Rounded.DirectionsTransit
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = when (type) {
+                                    ReceiptType.GAS -> FuelAmberSoft
+                                    ReceiptType.GROCERY -> GrocerySageSoft
+                                    ReceiptType.TRANSIT -> TransitBlueSoft
+                                },
+                                activeContentColor = when (type) {
+                                    ReceiptType.GAS -> FuelAmber
+                                    ReceiptType.GROCERY -> GrocerySage
+                                    ReceiptType.TRANSIT -> TransitBlue
+                                }
+                            ),
+                            modifier = Modifier.testTag("type_segment_${type.wireValue.lowercase()}")
+                        ) {
+                            Text(
+                                text = when (type) {
+                                    ReceiptType.GAS -> "Gas"
+                                    ReceiptType.GROCERY -> "Grocery"
+                                    ReceiptType.TRANSIT -> "Transit"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Save To Destinations & Personal Sub-Groups
+                if (hasHousehold || vaultGroups.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Sync,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (isNew) "Save To (select one or more)" else "Vault & Groups",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            if (isNew) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (hasHousehold) {
+                                        FilterChip(
+                                            selected = TARGET_SHARED in selectedDestinations,
+                                            onClick = {
+                                                destinationsManuallyChanged = true
+                                                val next = selectedDestinations.toMutableSet()
+                                                if (TARGET_SHARED in next && next.size > 1) next.remove(TARGET_SHARED)
+                                                else next.add(TARGET_SHARED)
+                                                selectedDestinations = next
+                                            },
+                                            leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                            label = { Text(householdName.orEmpty().ifBlank { "Shared Household" }) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.testTag("editor_dest_shared_chip")
+                                        )
+                                    }
+                                    FilterChip(
+                                        selected = TARGET_PERSONAL in selectedDestinations,
+                                        onClick = {
+                                            destinationsManuallyChanged = true
+                                            val next = selectedDestinations.toMutableSet()
+                                            if (TARGET_PERSONAL in next && TARGET_SHARED in next && hasHousehold) {
+                                                next.remove(TARGET_PERSONAL)
+                                                next.removeAll { it.startsWith(TARGET_GROUP_PREFIX) }
+                                            } else {
+                                                next.add(TARGET_PERSONAL)
+                                            }
+                                            selectedDestinations = next
+                                        },
+                                        leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        label = { Text("Personal Vault") },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.testTag("editor_dest_personal_chip")
+                                    )
+                                    vaultGroups.forEach { group ->
+                                        val token = groupTargetToken(group.id)
+                                        FilterChip(
+                                            selected = token in selectedDestinations,
+                                            onClick = {
+                                                destinationsManuallyChanged = true
+                                                val next = selectedDestinations.toMutableSet()
+                                                if (token in next) {
+                                                    next.remove(token)
+                                                } else {
+                                                    next.add(token)
+                                                    next.add(TARGET_PERSONAL)
+                                                }
+                                                selectedDestinations = next
+                                            },
+                                            leadingIcon = {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(10.dp)
+                                                        .clip(CircleShape)
+                                                        .background(vaultGroupColor(group.colorKey))
+                                                )
+                                            },
+                                            label = { Text(group.name) },
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                // Editing existing receipt
+                                if (!isViewingShared && vaultGroups.isNotEmpty()) {
+                                    Text(
+                                        text = "Personal Sub-Groups",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        vaultGroups.forEach { group ->
+                                            val token = groupTargetToken(group.id)
+                                            FilterChip(
+                                                selected = token in selectedDestinations,
+                                                onClick = {
+                                                    val next = selectedDestinations.toMutableSet()
+                                                    if (token in next) next.remove(token) else next.add(token)
+                                                    selectedDestinations = next
+                                                },
+                                                leadingIcon = {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(10.dp)
+                                                            .clip(CircleShape)
+                                                            .background(vaultGroupColor(group.colorKey))
+                                                    )
+                                                },
+                                                label = { Text(group.name) },
+                                                shape = RoundedCornerShape(10.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (hasHousehold) {
+                                    FilterChip(
+                                        selected = alsoCopyToOtherScope,
+                                        onClick = { alsoCopyToOtherScope = !alsoCopyToOtherScope },
+                                        leadingIcon = {
+                                            Icon(
+                                                if (isViewingShared) Icons.Rounded.Lock else Icons.Rounded.Groups,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                if (isViewingShared) "Also save copy to Personal Vault"
+                                                else "Also copy to \"${householdName.orEmpty().ifBlank { "Shared" }}\""
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.testTag("editor_cross_copy_chip")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Core Merchant & Date
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Receipt Overview",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+
+                        OutlinedTextField(
+                            value = merchantName,
+                            onValueChange = {
+                                merchantName = it.take(120)
+                                validationError = null
+                            },
+                            label = {
+                                Text(
+                                    when (receiptType) {
+                                        ReceiptType.GAS -> "Fuel Station Name *"
+                                        ReceiptType.GROCERY -> "Store Name *"
+                                        ReceiptType.TRANSIT -> "Transit Provider *"
+                                    }
+                                )
+                            },
+                            placeholder = {
+                                Text(
+                                    when (receiptType) {
+                                        ReceiptType.GAS -> "Petro-Canada, Shell…"
+                                        ReceiptType.GROCERY -> "Superstore, Costco…"
+                                        ReceiptType.TRANSIT -> "TransLink, BC Ferries, Yellow Cab…"
+                                    }
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("editor_merchant_input")
+                        )
+
+                        OutlinedButton(
+                            onClick = { showDatePicker = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("editor_date_button")
+                        ) {
+                            Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(formatDisplayDate(purchaseDate))
+                        }
+                    }
+                }
+
+                // Payment & Buyer Card (with Card-Last-4 Auto-Fill!)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.CreditCard, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Text("Payment & Person", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = paymentMethod,
+                                onValueChange = { paymentMethod = it.take(60) },
+                                label = { Text("Payment Method") },
+                                placeholder = { Text("Visa, Debit, Cash") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1.3f)
+                            )
+                            OutlinedTextField(
+                                value = cardLast4,
+                                onValueChange = { input ->
+                                    applyCardLookup(input.filter(Char::isDigit).take(4))
+                                },
+                                label = { Text("Last 4") },
+                                placeholder = { Text("4242") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(0.7f)
+                                    .testTag("editor_card_last4_input")
+                            )
+                        }
+
+                        if (autoMatchedCard != null) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Auto-filled from card •••• ${autoMatchedCard!!.cardLast4}: ${autoMatchedCard!!.personName} (${autoMatchedCard!!.personInitials})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        } else if (cardLast4.length == 4 && buyerInitials.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    onQuickSaveCard(
+                                        CardProfile(
+                                            cardLast4 = cardLast4,
+                                            cardLabel = paymentMethod.trim(),
+                                            personInitials = buyerInitials.trim().uppercase(Locale.US),
+                                            personName = buyerName.trim().ifBlank { buyerInitials.trim().uppercase(Locale.US) }
+                                        )
+                                    )
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Save •••• $cardLast4 → ${buyerInitials.uppercase(Locale.US)} to Cards tab")
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = buyerInitials,
+                                onValueChange = { buyerInitials = it.uppercase(Locale.US).take(6) },
+                                label = { Text("Initials") },
+                                placeholder = { Text("DS") },
+                                leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(0.45f)
+                                    .testTag("editor_buyer_initials_input")
+                            )
+                            OutlinedTextField(
+                                value = buyerName,
+                                onValueChange = { buyerName = it.take(60) },
+                                label = { Text("Buyer Name") },
+                                placeholder = { Text("Devon Smith") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(0.55f)
+                            )
+                        }
+
+                        // Quick pick chips from registered people
+                        if (cardProfiles.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                cardProfiles.forEach { profile ->
+                                    FilterChip(
+                                        selected = cardLast4 == profile.cardLast4 && buyerInitials == profile.personInitials,
+                                        onClick = {
+                                            cardLast4 = profile.cardLast4
+                                            buyerInitials = profile.personInitials
+                                            buyerName = profile.personName
+                                            autoMatchedCard = profile
+                                            if (profile.cardLabel.isNotBlank()) paymentMethod = profile.cardLabel
+                                        },
+                                        label = { Text("${profile.personInitials} ••••${profile.cardLast4}") },
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Location Card (Region / Province-State / Country)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(20.dp))
+                            Text("Location (for price sorting)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = region,
+                                onValueChange = { region = it.take(80) },
+                                label = { Text("City / Region") },
+                                placeholder = { Text("Toronto") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = provinceState,
+                                onValueChange = { provinceState = it.take(60) },
+                                label = { Text("Prov / State") },
+                                placeholder = { Text("ON / CA") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = country,
+                                onValueChange = { country = it.take(60) },
+                                label = { Text("Country") },
+                                placeholder = { Text("Canada / USA") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(0.5f)
+                            )
+                            OutlinedTextField(
+                                value = merchantAddress,
+                                onValueChange = { merchantAddress = it.take(200) },
+                                label = { Text("Street Address") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(0.5f)
+                            )
+                        }
+                    }
+                }
+
+                // Gas Telemetry & Garage Vehicle Section
+                if (receiptType == ReceiptType.GAS) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.LocalGasStation, contentDescription = null, tint = FuelAmber, modifier = Modifier.size(20.dp))
+                                Text("Fuel & Vehicle Details", style = MaterialTheme.typography.titleSmall, color = FuelAmber)
+                            }
+
+                            // Garage Vehicle Selector
+                            Text("Vehicle from Garage", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (vehicles.isEmpty()) {
+                                Text(
+                                    text = "No cars in Garage yet. Add vehicles in the Garage tab to track MPG / L/100km.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    vehicles.forEach { car ->
+                                        val isSel = selectedVehicleId == car.id
+                                        FilterChip(
+                                            selected = isSel,
+                                            onClick = {
+                                                if (isSel) {
+                                                    selectedVehicleId = ""
+                                                    selectedVehicleName = ""
+                                                } else {
+                                                    selectedVehicleId = car.id
+                                                    selectedVehicleName = car.name
+                                                    distanceUnit = car.distanceUnit
+                                                    fuelUnit = car.fuelUnit
+                                                    if (fuelGrade.isBlank()) fuelGrade = car.defaultFuelGrade
+                                                }
+                                            },
+                                            label = { Text(car.name) },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.DirectionsCar, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            },
+                                            shape = RoundedCornerShape(12.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Fuel Volume Unit Toggle (L vs gal)
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                FuelUnit.entries.forEachIndexed { idx, unit ->
+                                    SegmentedButton(
+                                        selected = fuelUnit == unit,
+                                        onClick = { fuelUnit = unit },
+                                        shape = SegmentedButtonDefaults.itemShape(idx, FuelUnit.entries.size)
+                                    ) {
+                                        Text(if (unit == FuelUnit.L) "Liters (L)" else "Gallons (gal)")
+                                    }
+                                }
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(
+                                    value = volumeText,
+                                    onValueChange = { volumeText = filterDecimal(it) },
+                                    label = { Text(if (fuelUnit == FuelUnit.L) "Liters" else "Gallons") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("editor_volume_input")
+                                )
+                                OutlinedTextField(
+                                    value = priceUnitText,
+                                    onValueChange = { priceUnitText = filterDecimal(it) },
+                                    label = { Text("Price (${fuelUnit.priceLabel})") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("editor_ppu_input")
+                                )
+                            }
+
+                            // Odometer Unit Toggle (km vs miles)
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                DistanceUnit.entries.forEachIndexed { idx, unit ->
+                                    SegmentedButton(
+                                        selected = distanceUnit == unit,
+                                        onClick = { distanceUnit = unit },
+                                        shape = SegmentedButtonDefaults.itemShape(idx, DistanceUnit.entries.size)
+                                    ) {
+                                        Text(if (unit == DistanceUnit.KM) "Distance in km" else "Distance in miles")
+                                    }
+                                }
+                            }
+
+                            val currentOdoVal = odometerText.toDoubleOrNull() ?: 0.0
+                            val currentTripVal = distanceTraveledText.toDoubleOrNull() ?: 0.0
+                            val currentOdoKm = if (currentOdoVal <= 0.0) 0.0 else if (distanceUnit == DistanceUnit.KM) currentOdoVal else currentOdoVal * KM_PER_MILE
+                            val cleanDate = sanitizeIsoDate(purchaseDate)
+
+                            val prevOdoReceipt = remember(allReceipts, selectedVehicleId, initialReceipt.id, cleanDate, currentOdoKm) {
+                                findPreviousOdometerReceipt(
+                                    allReceipts = allReceipts,
+                                    vehicleId = selectedVehicleId,
+                                    currentReceiptId = initialReceipt.id,
+                                    currentDate = cleanDate,
+                                    currentOdoKm = currentOdoKm
+                                )
+                            }
+                            val nextOdoReceipt = remember(allReceipts, selectedVehicleId, initialReceipt.id, cleanDate, currentOdoKm) {
+                                findNextOdometerReceipt(
+                                    allReceipts = allReceipts,
+                                    vehicleId = selectedVehicleId,
+                                    currentReceiptId = initialReceipt.id,
+                                    currentDate = cleanDate,
+                                    currentOdoKm = currentOdoKm
+                                )
+                            }
+                            val prevOdoInUnit = prevOdoReceipt?.let { prev ->
+                                if (distanceUnit == DistanceUnit.KM) prev.odometerKm else prev.odometerMiles
+                            }
+                            val nextOdoInUnit = nextOdoReceipt?.let { next ->
+                                if (distanceUnit == DistanceUnit.KM) next.odometerKm else next.odometerMiles
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(
+                                    value = odometerText,
+                                    onValueChange = { odometerText = filterDecimalOnePlace(it, maxIntDigits = 7) },
+                                    label = { Text("Total Odometer (${distanceUnit.shortLabel})") },
+                                    placeholder = { Text(if (prevOdoInUnit != null) formatPlainDecimal(prevOdoInUnit, 1) else "e.g. 94210.5") },
+                                    supportingText = { Text("Lifetime dashboard reading (optional)") },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Speed, contentDescription = "Total odometer")
+                                    },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("editor_odometer_input")
+                                )
+
+                                OutlinedTextField(
+                                    value = distanceTraveledText,
+                                    onValueChange = { distanceTraveledText = filterDecimalOnePlace(it, maxIntDigits = 5) },
+                                    label = { Text("Trip / Manual Distance (${distanceUnit.shortLabel})") },
+                                    placeholder = { Text("e.g. 485.2") },
+                                    supportingText = { Text("Distance since last fill-up or written on receipt (optional)") },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Route, contentDescription = "Trip or manual distance")
+                                    },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("editor_distance_traveled_input")
+                                )
+
+                                val hasOdo = odometerText.isNotBlank()
+                                val hasTrip = distanceTraveledText.isNotBlank()
+                                if ((hasOdo || hasTrip) && odometerText != distanceTraveledText) {
+                                    val swapLabel = when {
+                                        hasOdo && !hasTrip -> "Move reading to Trip / Manual"
+                                        !hasOdo && hasTrip -> "Move reading to Total Odometer"
+                                        else -> "Swap Odometer ↔ Trip"
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        TextButton(
+                                            onClick = {
+                                                val prevOdo = odometerText
+                                                odometerText = distanceTraveledText
+                                                distanceTraveledText = prevOdo
+                                            },
+                                            modifier = Modifier.testTag("editor_swap_odo_trip")
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.SwapVert,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(swapLabel)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Date-aware odometer <-> trip distance helper banner
+                            if (prevOdoReceipt != null && prevOdoInUnit != null && prevOdoInUnit > 0.0) {
+                                val deltaFromOdo = if (currentOdoVal > prevOdoInUnit) {
+                                    (currentOdoVal - prevOdoInUnit).roundCurrency(1)
+                                } else null
+                                val estimatedOdo = if (currentTripVal > 0.0) {
+                                    (prevOdoInUnit + currentTripVal).roundCurrency(1)
+                                } else null
+                                val prevDateLabel = formatDisplayDate(prevOdoReceipt.purchaseDate)
+
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Calculate,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        when {
+                                            deltaFromOdo != null && currentTripVal <= 0.0 -> {
+                                                Text(
+                                                    text = "Using odometer vs $prevDateLabel (${formatDistance(prevOdoInUnit, distanceUnit)}): +${formatPlainDecimal(deltaFromOdo, 1)} ${distanceUnit.shortLabel}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                TextButton(
+                                                    onClick = { distanceTraveledText = formatPlainDecimal(deltaFromOdo, 1) },
+                                                    modifier = Modifier.testTag("editor_apply_calc_distance")
+                                                ) {
+                                                    Text("Fill")
+                                                }
+                                            }
+                                            estimatedOdo != null && currentOdoVal <= 0.0 -> {
+                                                Text(
+                                                    text = "Using manual trip • Est. odometer vs $prevDateLabel: ${formatDistance(estimatedOdo, distanceUnit)}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                TextButton(
+                                                    onClick = { odometerText = formatPlainDecimal(estimatedOdo, 1) },
+                                                    modifier = Modifier.testTag("editor_apply_calc_odometer")
+                                                ) {
+                                                    Text("Fill")
+                                                }
+                                            }
+                                            deltaFromOdo != null && currentTripVal > 0.0 -> {
+                                                Text(
+                                                    text = "Using manual trip (${formatPlainDecimal(currentTripVal, 1)} ${distanceUnit.shortLabel}) • Odo diff vs $prevDateLabel: +${formatPlainDecimal(deltaFromOdo, 1)} ${distanceUnit.shortLabel}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .padding(vertical = 4.dp)
+                                                )
+                                            }
+                                            else -> {
+                                                val nextHint = if (nextOdoReceipt != null && nextOdoInUnit != null) {
+                                                    " • Next: ${formatDistance(nextOdoInUnit, distanceUnit)} (${formatDisplayDate(nextOdoReceipt.purchaseDate)})"
+                                                } else ""
+                                                Text(
+                                                    text = "Prev reading ($prevDateLabel): ${formatDistance(prevOdoInUnit, distanceUnit)}$nextHint",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .padding(vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (nextOdoReceipt != null && nextOdoInUnit != null && nextOdoInUnit > 0.0) {
+                                val nextDateLabel = formatDisplayDate(nextOdoReceipt.purchaseDate)
+                                val estimatedOdoFromNext = if (currentTripVal > 0.0 && nextOdoInUnit > currentTripVal) {
+                                    (nextOdoInUnit - currentTripVal).roundCurrency(1)
+                                } else null
+                                val legToNext = if (currentOdoVal > 0.0 && nextOdoInUnit > currentOdoVal) {
+                                    (nextOdoInUnit - currentOdoVal).roundCurrency(1)
+                                } else null
+
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Calculate,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        when {
+                                            estimatedOdoFromNext != null && currentOdoVal <= 0.0 -> {
+                                                Text(
+                                                    text = "No earlier odometer before ${formatDisplayDate(cleanDate)} — using manual trip. Est. odo before $nextDateLabel: ${formatDistance(estimatedOdoFromNext, distanceUnit)}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                TextButton(
+                                                    onClick = { odometerText = formatPlainDecimal(estimatedOdoFromNext, 1) },
+                                                    modifier = Modifier.testTag("editor_apply_calc_odometer")
+                                                ) {
+                                                    Text("Fill")
+                                                }
+                                            }
+                                            legToNext != null -> {
+                                                Text(
+                                                    text = "Oldest reading for this date (baseline) • Leg to $nextDateLabel (${formatDistance(nextOdoInUnit, distanceUnit)}): +${formatPlainDecimal(legToNext, 1)} ${distanceUnit.shortLabel}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .padding(vertical = 4.dp)
+                                                )
+                                            }
+                                            else -> {
+                                                Text(
+                                                    text = "No earlier odometer before ${formatDisplayDate(cleanDate)} — will use trip distance (next reading $nextDateLabel: ${formatDistance(nextOdoInUnit, distanceUnit)}).",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .padding(vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "No prior odometer for this date — enter trip distance, odometer, or both (up to .1 decimal).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Text("Fuel Grade", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FUEL_GRADES.forEach { grade ->
+                                    FilterChip(
+                                        selected = fuelGrade.equals(grade, ignoreCase = true),
+                                        onClick = { fuelGrade = if (fuelGrade == grade) "" else grade },
+                                        label = { Text(grade) },
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Grocery / Transit Line Items Section
+                if (receiptType == ReceiptType.GROCERY || receiptType == ReceiptType.TRANSIT || lineItems.isNotEmpty()) {
+                    val itemsTint = if (receiptType == ReceiptType.TRANSIT) TransitBlue else GrocerySage
+                    val itemsIcon = if (receiptType == ReceiptType.TRANSIT) Icons.Rounded.DirectionsTransit else Icons.Rounded.ShoppingBasket
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(itemsIcon, contentDescription = null, tint = itemsTint, modifier = Modifier.size(20.dp))
+                                    Text(
+                                        text = if (receiptType == ReceiptType.TRANSIT) "Fares & Tickets (${lineItems.size})" else "Line Items (${lineItems.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = itemsTint
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        editingItemIndex = null
+                                        showAddItemDialog = true
+                                    },
+                                    modifier = Modifier.testTag("editor_add_line_item_button")
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Add")
+                                }
+                            }
+
+                            if (lineItems.isEmpty()) {
+                                Text(
+                                    text = if (receiptType == ReceiptType.TRANSIT) {
+                                        "Optional: break down Compass loads, ferry passenger/vehicle fares, or taxi charges."
+                                    } else {
+                                        "No line items yet. Add items manually or scan a grocery receipt photo."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                lineItems.forEachIndexed { idx, item ->
+                                    if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(item.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                            Text(
+                                                text = "${formatPlainDecimal(item.quantity, 2)} × ${formatCurrency(item.unitPrice)} • ${item.itemCategory}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text(
+                                            text = formatCurrency(item.lineTotal),
+                                            style = monoAmountStyle(14f, FontWeight.SemiBold)
+                                        )
+                                        IconButton(onClick = { editingItemIndex = idx; showAddItemDialog = true }) {
+                                            Icon(Icons.Rounded.Calculate, contentDescription = "Edit item", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                        }
+                                        IconButton(onClick = { lineItems.removeAt(idx) }) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = stringResource(R.string.cd_remove_item), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                                val itemsSum = lineItems.sumOf { it.lineTotal }.roundCurrency(2)
+                                TextButton(
+                                    onClick = {
+                                        subtotalText = formatPlainDecimal(itemsSum)
+                                        val tax = taxText.toDoubleOrNull() ?: 0.0
+                                        totalText = formatPlainDecimal((itemsSum + tax).roundCurrency(2))
+                                    },
+                                    modifier = Modifier.align(Alignment.End)
+                                ) { Text("Use items sum (${formatCurrency(itemsSum)}) as subtotal") }
+                            }
+                        }
+                    }
+                }
+
+                // Amounts Card
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Amounts", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = subtotalText,
+                                onValueChange = { subtotalText = filterDecimal(it) },
+                                label = { Text("Subtotal ($)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = taxText,
+                                onValueChange = { taxText = filterDecimal(it) },
+                                label = { Text("Tax ($)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        OutlinedTextField(
+                            value = totalText,
+                            onValueChange = {
+                                totalText = filterDecimal(it)
+                                validationError = null
+                            },
+                            label = { Text("Total Paid ($) *") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            textStyle = monoAmountStyle(18f, FontWeight.Bold),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("editor_total_input")
+                        )
+                        OutlinedTextField(
+                            value = notes,
+                            onValueChange = { notes = it.take(500) },
+                            label = {
+                                Text(
+                                    if (receiptType == ReceiptType.TRANSIT) "Notes (route, zone, sailing, pickup/drop-off)"
+                                    else "Notes (optional)"
+                                )
+                            },
+                            placeholder = if (receiptType == ReceiptType.TRANSIT) {
+                                { Text("e.g. Tsawwassen–Swartz Bay, Zone 2 SkyTrain, YVR taxi") }
+                            } else null,
+                            minLines = 2,
+                            maxLines = 4,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            // Sticky Save / Cancel Bar
+            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { requestBack() },
+                        enabled = !isSaving,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .height(54.dp)
+                            .testTag("editor_cancel_button")
+                    ) {
+                        Text(if (hasUnsavedChanges) "Discard" else "Back", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Button(
+                        onClick = {
+                            val candidate = buildCurrentReceipt()
+                            when {
+                                candidate.merchantName.isBlank() -> validationError = "Please enter a store, fuel station, or transit provider name."
+                                candidate.total <= 0.0 -> validationError = "Please enter a receipt total greater than $0.00."
+                                else -> {
+                                    validationError = null
+                                    val resolvedDest = resolveSaveDestination(
+                                        selectedDestinations,
+                                        hasHousehold = hasHousehold,
+                                        fallbackShared = isViewingShared
+                                    )
+                                    onSave(candidate, pendingNewImageBytes, imageRemoved, resolvedDest, alsoCopyToOtherScope)
+                                }
+                            }
+                        },
+                        enabled = !isSaving,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(54.dp)
+                            .testTag("editor_save_button")
+                    ) {
+                        if (isSaving) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.5.dp)
+                        } else {
+                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (isNew) "Save Receipt" else "Save Changes", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState()
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val millis = datePickerState.selectedDateMillis
+                        if (millis != null) {
+                            val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+                            purchaseDate = fmt.format(Date(millis))
+                        }
+                        showDatePicker = false
+                    }
+                ) { Text("Select") }
+            },
+            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancel") } }
+        ) { DatePicker(state = datePickerState) }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete Receipt?") },
+            text = { Text("This will permanently remove \"${merchantName.ifBlank { "this receipt" }}\" from your cloud ledger.") },
+            confirmButton = {
+                Button(
+                    onClick = { showDeleteConfirm = false; onDelete(initialReceipt.id) },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showDiscardConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDiscardConfirm = false },
+            title = { Text(if (isNew) "Discard Receipt?" else "Discard Unsaved Changes?") },
+            text = {
+                Text(
+                    if (isNew) "This receipt hasn't been saved yet. Going back will lose the entered details."
+                    else "You have unsaved changes to this receipt. Leaving now will discard your edits."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDiscardConfirm = false
+                        onBack()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("editor_confirm_discard_button")
+                ) { Text("Discard") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDiscardConfirm = false },
+                    modifier = Modifier.testTag("editor_keep_editing_button")
+                ) { Text("Keep Editing") }
+            }
+        )
+    }
+
+    if (showAddItemDialog) {
+        val existing = editingItemIndex?.let { lineItems.getOrNull(it) }
+        LineItemDialog(
+            initial = existing,
+            onDismiss = { showAddItemDialog = false },
+            onConfirm = { newItem ->
+                val idx = editingItemIndex
+                if (idx != null && idx in lineItems.indices) lineItems[idx] = newItem
+                else if (lineItems.size < 100) lineItems.add(newItem)
+                showAddItemDialog = false
+            }
+        )
+    }
+
+    val fullBytes = currentImageBytes
+    if (showFullPhoto && fullBytes != null) {
+        FullScreenReceiptPhotoDialog(
+            imageBytes = fullBytes,
+            title = merchantName.ifBlank { "Receipt Copy" },
+            onDismiss = { showFullPhoto = false }
+        )
+    }
+}
+
+@Composable
+private fun LineItemDialog(
+    initial: ReceiptLineItem?,
+    onDismiss: () -> Unit,
+    onConfirm: (ReceiptLineItem) -> Unit
+) {
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var qtyText by remember { mutableStateOf(if (initial != null) formatPlainDecimal(initial.quantity, 2) else "1") }
+    var unitText by remember { mutableStateOf(if (initial != null && initial.unitPrice > 0) formatPlainDecimal(initial.unitPrice, 2) else "") }
+    var totalText by remember { mutableStateOf(if (initial != null && initial.lineTotal > 0) formatPlainDecimal(initial.lineTotal, 2) else "") }
+    var category by remember { mutableStateOf(initial?.itemCategory ?: "Other") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Add Line Item" else "Edit Line Item") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(120) },
+                    label = { Text("Item Name *") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = qtyText,
+                        onValueChange = { qtyText = filterDecimal(it) },
+                        label = { Text("Qty") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = unitText,
+                        onValueChange = { unitText = filterDecimal(it) },
+                        label = { Text("Unit $") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedTextField(
+                    value = totalText,
+                    onValueChange = { totalText = filterDecimal(it) },
+                    label = { Text("Line Total $ (blank = qty × unit)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Category", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GROCERY_CATEGORIES.forEach { cat ->
+                        FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(cat) })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val qty = qtyText.toDoubleOrNull()?.coerceAtLeast(0.01) ?: 1.0
+                    val unit = unitText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                    val lineTotal = totalText.toDoubleOrNull()?.takeIf { it > 0.0 } ?: (qty * unit).roundCurrency(2)
+                    val resolvedUnit = if (unit > 0.0) unit else (lineTotal / qty).roundCurrency(3)
+                    onConfirm(ReceiptLineItem(name.trim(), qty.roundCurrency(3), resolvedUnit, lineTotal.roundCurrency(2), category))
+                },
+                enabled = name.isNotBlank()
+            ) { Text(if (initial == null) "Add" else "Update") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+private fun filterDecimal(input: String): String {
+    val filtered = input.filter { it.isDigit() || it == '.' }
+    val firstDot = filtered.indexOf('.')
+    return if (firstDot == -1) filtered else filtered.substring(0, firstDot + 1) + filtered.substring(firstDot + 1).replace(".", "")
+}
+
+private fun filterDecimalOnePlace(input: String, maxIntDigits: Int = 7): String {
+    val cleaned = filterDecimal(input)
+    val dotIndex = cleaned.indexOf('.')
+    return if (dotIndex == -1) {
+        cleaned.take(maxIntDigits)
+    } else {
+        val intPart = cleaned.substring(0, dotIndex).take(maxIntDigits)
+        val fracPart = cleaned.substring(dotIndex + 1).take(1)
+        "$intPart.$fracPart"
+    }
+}
+
+private fun formatPlainDecimal(value: Double, maxDecimals: Int = 2): String {
+    if (value == 0.0 || value.isNaN() || value.isInfinite()) return "0"
+    val formatted = String.format(Locale.US, "%.${maxDecimals}f", value)
+    return if (formatted.contains('.')) formatted.trimEnd('0').trimEnd('.') else formatted
+}
