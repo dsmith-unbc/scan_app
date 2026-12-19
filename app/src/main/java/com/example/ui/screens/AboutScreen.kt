@@ -27,17 +27,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,6 +61,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
@@ -67,9 +76,18 @@ fun AboutScreen(
     savedPhotoCount: Int,
     vehicleCount: Int,
     cardProfileCount: Int,
+    hasCustomApiKey: Boolean = false,
+    customApiKeyPreview: String? = null,
+    onSaveCustomApiKey: (String) -> Boolean = { false },
+    onClearCustomApiKey: () -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
+
+    var apiKeyInput by remember { mutableStateOf("") }
+    var showApiKeyInput by remember { mutableStateOf(false) }
+    var keyStatusMessage by remember { mutableStateOf<String?>(null) }
+    var keyStatusIsError by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     var updateNotice by remember { mutableStateOf<String?>(null) }
@@ -147,11 +165,11 @@ fun AboutScreen(
                     }
                     Column {
                         Text(
-                            text = "About ${stringResource(R.string.app_name)}",
+                            text = "Settings & About",
                             style = MaterialTheme.typography.titleLarge
                         )
                         Text(
-                            text = "App version, cloud ledger & updates",
+                            text = "AI scanning key, version, cloud ledger & updates",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -217,6 +235,245 @@ fun AboutScreen(
                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                                     .testTag("about_version_badge")
                             )
+                        }
+                    }
+                }
+
+                // AI Scanning Key (Optional BYOK) Card
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Key,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "AI Scanning Key",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (hasCustomApiKey) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                }
+                            ) {
+                                Text(
+                                    text = if (hasCustomApiKey) "Your Key" else "Built-in",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (hasCustomApiKey) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .testTag("ai_key_mode_badge")
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Optional: paste your own Gemini API key so receipt scans run on your own Google AI quota instead of the app's built-in scanner. Your key is encrypted on this device and never synced to the cloud.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (hasCustomApiKey && !customApiKeyPreview.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Active key: $customApiKeyPreview",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = apiKeyInput,
+                            onValueChange = {
+                                apiKeyInput = it
+                                keyStatusMessage = null
+                            },
+                            label = {
+                                Text(if (hasCustomApiKey) "Replace Gemini API key" else "Gemini API key")
+                            },
+                            placeholder = { Text("Paste key from Google AI Studio") },
+                            singleLine = true,
+                            visualTransformation = if (showApiKeyInput) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { showApiKeyInput = !showApiKeyInput },
+                                    modifier = Modifier.testTag("toggle_ai_key_visibility_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (showApiKeyInput) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                        contentDescription = if (showApiKeyInput) "Hide API key" else "Show API key"
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_key_input")
+                        )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = {
+                                    val trimmed = apiKeyInput.trim()
+                                    if (trimmed.isEmpty()) {
+                                        keyStatusIsError = true
+                                        keyStatusMessage = "Paste a valid Gemini API key first, or tap Remove Key."
+                                    } else if (trimmed.length < 20 || trimmed.contains(' ')) {
+                                        keyStatusIsError = true
+                                        keyStatusMessage = "That doesn't look like a valid Gemini API key."
+                                    } else {
+                                        val saved = onSaveCustomApiKey(trimmed)
+                                        if (saved) {
+                                            apiKeyInput = ""
+                                            showApiKeyInput = false
+                                            keyStatusIsError = false
+                                            keyStatusMessage = "Saved securely on this device. Future scans will use your key."
+                                        } else {
+                                            keyStatusIsError = true
+                                            keyStatusMessage = "Could not save API key securely on this device."
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("save_ai_key_button")
+                            ) {
+                                Text("Save Key")
+                            }
+
+                            if (hasCustomApiKey) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onClearCustomApiKey()
+                                        apiKeyInput = ""
+                                        showApiKeyInput = false
+                                        keyStatusIsError = false
+                                        keyStatusMessage = "Key removed. Scans now use the built-in scanner."
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.error
+                                    ),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("remove_ai_key_button")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Remove")
+                                }
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://aistudio.google.com/apikey")
+                                ).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                try {
+                                    context.startActivity(intent)
+                                } catch (_: ActivityNotFoundException) {
+                                    keyStatusIsError = true
+                                    keyStatusMessage = "No browser found. Visit aistudio.google.com/apikey to create a key."
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("get_ai_key_button")
+                        ) {
+                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Get a Gemini API Key")
+                        }
+
+                        if (!keyStatusMessage.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (keyStatusIsError) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = keyStatusMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (keyStatusIsError) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
                         }
                     }
                 }

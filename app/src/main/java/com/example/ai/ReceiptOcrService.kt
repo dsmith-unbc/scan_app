@@ -99,7 +99,19 @@ Rules:
 - Never fabricate items or prices not present on the receipt.
 """
 
-class ReceiptOcrService {
+class ReceiptOcrService(
+    private val apiKeyStore: UserApiKeyStore? = null
+) {
+
+    fun hasCustomApiKey(): Boolean = apiKeyStore?.hasApiKey() == true
+
+    fun getCustomApiKeyPreview(): String? = apiKeyStore?.getMaskedPreview()
+
+    fun saveCustomApiKey(rawKey: String): Boolean = apiKeyStore?.saveApiKey(rawKey) ?: false
+
+    fun clearCustomApiKey() {
+        apiKeyStore?.clearApiKey()
+    }
 
     private val lineItemSchema = Schema.obj(
         properties = mapOf(
@@ -186,17 +198,45 @@ class ReceiptOcrService {
             decodeScaledBitmap(context, imageUri)
         } ?: throw IllegalArgumentException("Could not read the selected image. Please try another photo.")
 
+        val userPrompt = "Analyze this receipt image and extract all structured fields including card last 4 digits, fuel units (L or GAL), and location (region/provinceState/country). Today's date is ${todayIsoDate()}."
+        val userKey = apiKeyStore?.getApiKey()
+        if (!userKey.isNullOrBlank()) {
+            return try {
+                val jsonString = DirectGeminiClient.generateReceiptJson(
+                    apiKey = userKey,
+                    systemPrompt = RECEIPT_EXTRACTION_PROMPT,
+                    userText = userPrompt,
+                    bitmap = bitmap
+                )
+                parseReceiptJson(jsonString)
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
         val promptContent: Content = content {
             image(bitmap)
-            text("Analyze this receipt image and extract all structured fields including card last 4 digits, fuel units (L or GAL), and location (region/provinceState/country). Today's date is ${todayIsoDate()}.")
+            text(userPrompt)
         }
         return executeExtraction(promptContent)
     }
 
     suspend fun analyzeReceiptText(rawText: String): Receipt {
         require(rawText.isNotBlank()) { "Please paste receipt text first." }
+        val userPrompt = "Analyze the following raw receipt text and extract all structured fields including card last 4 digits, fuel units (L or GAL), and location. Today's date is ${todayIsoDate()}.\n\n$rawText"
+        val userKey = apiKeyStore?.getApiKey()
+        if (!userKey.isNullOrBlank()) {
+            val jsonString = DirectGeminiClient.generateReceiptJson(
+                apiKey = userKey,
+                systemPrompt = RECEIPT_EXTRACTION_PROMPT,
+                userText = userPrompt,
+                bitmap = null
+            )
+            return parseReceiptJson(jsonString)
+        }
+
         val promptContent: Content = content {
-            text("Analyze the following raw receipt text and extract all structured fields including card last 4 digits, fuel units (L or GAL), and location. Today's date is ${todayIsoDate()}.\n\n$rawText")
+            text(userPrompt)
         }
         return executeExtraction(promptContent)
     }

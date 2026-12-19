@@ -63,6 +63,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ai.ReceiptOcrService
+import com.example.ai.UserApiKeyStore
 import com.example.auth.signOutUser
 import com.example.data.Receipt
 import com.example.data.ReceiptRepository
@@ -190,6 +192,7 @@ private fun AuthenticatedShell(
                 SnapLedgerViewModel(
                     userId = userId,
                     repository = if (isPreviewMode) null else ReceiptRepository(context.applicationContext),
+                    ocrService = ReceiptOcrService(UserApiKeyStore(context.applicationContext)),
                     isPreviewMode = isPreviewMode
                 )
             }
@@ -219,6 +222,8 @@ private fun AuthenticatedShell(
     val vaultGroups by vm.vaultGroups.collectAsStateWithLifecycle()
     val userPreferences by vm.userPreferences.collectAsStateWithLifecycle()
     val selectedGroupId by vm.selectedGroupId.collectAsStateWithLifecycle()
+    val hasCustomApiKey by vm.hasCustomApiKey.collectAsStateWithLifecycle()
+    val customApiKeyPreview by vm.customApiKeyPreview.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(MainTab.LEDGER) }
     var overlay by remember { mutableStateOf<OverlayRoute>(OverlayRoute.None) }
@@ -234,6 +239,11 @@ private fun AuthenticatedShell(
         OverlayRoute.Scan -> {
             ScanScreen(
                 scanState = scanState,
+                hasCustomApiKey = hasCustomApiKey,
+                onOpenSettings = {
+                    vm.resetScanState()
+                    overlay = OverlayRoute.About
+                },
                 onAnalyzeImage = { uri ->
                     vm.analyzeReceiptPhoto(context, uri) { extracted, imageBytes ->
                         overlay = OverlayRoute.Edit(
@@ -341,6 +351,10 @@ private fun AuthenticatedShell(
                 savedPhotoCount = allReceipts.count { it.hasImage },
                 vehicleCount = vehicles.size,
                 cardProfileCount = cardProfiles.size,
+                hasCustomApiKey = hasCustomApiKey,
+                customApiKeyPreview = customApiKeyPreview,
+                onSaveCustomApiKey = vm::saveCustomApiKey,
+                onClearCustomApiKey = vm::clearCustomApiKey,
                 onBack = { overlay = OverlayRoute.None }
             )
         }

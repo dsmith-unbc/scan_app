@@ -142,6 +142,35 @@ class SnapLedgerViewModel(
     private val _selectedVaultId = MutableStateFlow<String?>(null)
     private var hasUserSelectedVault = false
 
+    private val _hasCustomApiKey = MutableStateFlow(ocrService.hasCustomApiKey())
+    val hasCustomApiKey: StateFlow<Boolean> = _hasCustomApiKey.asStateFlow()
+
+    private val _customApiKeyPreview = MutableStateFlow(ocrService.getCustomApiKeyPreview())
+    val customApiKeyPreview: StateFlow<String?> = _customApiKeyPreview.asStateFlow()
+
+    fun saveCustomApiKey(rawKey: String): Boolean {
+        val ok = ocrService.saveCustomApiKey(rawKey)
+        _hasCustomApiKey.value = ocrService.hasCustomApiKey()
+        _customApiKeyPreview.value = ocrService.getCustomApiKeyPreview()
+        if (ok) {
+            if (_hasCustomApiKey.value) {
+                _messages.tryEmit("Gemini API key saved on this device.")
+            } else {
+                _messages.tryEmit("Custom API key removed. Using built-in AI scanner.")
+            }
+        } else {
+            _messages.tryEmit("Could not save API key securely on this device.")
+        }
+        return ok
+    }
+
+    fun clearCustomApiKey() {
+        ocrService.clearCustomApiKey()
+        _hasCustomApiKey.value = false
+        _customApiKeyPreview.value = null
+        _messages.tryEmit("Custom API key removed. Using built-in AI scanner.")
+    }
+
     val households: StateFlow<List<Household>> = (
         if (isPreviewMode || repository == null) flowOf(emptyList())
         else repository.observeHouseholds(userId)
@@ -414,9 +443,9 @@ class SnapLedgerViewModel(
         imageUri: Uri,
         onExtracted: (Receipt, ByteArray?) -> Unit
     ) {
-        if (isPreviewMode || repository == null) {
+        if ((isPreviewMode || repository == null) && !ocrService.hasCustomApiKey()) {
             _scanState.value = ScanState.Error(
-                message = "AI receipt scanning requires signing in with Google. In Preview Mode, use Manual Entry.",
+                message = "AI receipt scanning requires signing in with Google or adding your own Gemini API key in Settings & About.",
                 previewUri = imageUri
             )
             return
@@ -760,13 +789,13 @@ class SnapLedgerViewModel(
                     else item
                 }
                 val compressed = next.imageBytes ?: ocrService.compressReceiptImage(appContext, next.uri)
-                if (isPreviewMode || repository == null) {
+                if ((isPreviewMode || repository == null) && !ocrService.hasCustomApiKey()) {
                     _batchItems.value = _batchItems.value.map { item ->
                         if (item.localId == next.localId) {
                             item.copy(
                                 status = BatchItemStatus.FAILED,
                                 imageBytes = compressed,
-                                errorMessage = "Sign in with Google for AI OCR, or tap to enter manually."
+                                errorMessage = "Sign in or add your Gemini API key in Settings & About for AI OCR."
                             )
                         } else item
                     }
@@ -1057,9 +1086,9 @@ class SnapLedgerViewModel(
             _scanState.value = ScanState.Error("Please paste some receipt text first.", null)
             return
         }
-        if (isPreviewMode || repository == null) {
+        if ((isPreviewMode || repository == null) && !ocrService.hasCustomApiKey()) {
             _scanState.value = ScanState.Error(
-                message = "AI text parsing requires signing in with Google. In Preview Mode, use Manual Entry.",
+                message = "AI text parsing requires signing in with Google or adding your own Gemini API key in Settings & About.",
                 previewUri = null
             )
             return

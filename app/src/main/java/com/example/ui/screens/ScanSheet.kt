@@ -80,6 +80,8 @@ import kotlin.math.roundToInt
 @Composable
 fun ScanScreen(
     scanState: ScanState,
+    hasCustomApiKey: Boolean = false,
+    onOpenSettings: () -> Unit = {},
     onAnalyzeImage: (Uri) -> Unit,
     onBatchImportImages: (List<Uri>) -> Unit,
     onAnalyzeText: (String) -> Unit,
@@ -165,10 +167,46 @@ fun ScanScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Upload a gas or grocery receipt photo",
+                        text = if (hasCustomApiKey) {
+                            "Using your personal Gemini API key"
+                        } else {
+                            "Upload a gas, grocery, transit, or Rx receipt"
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (hasCustomApiKey) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
+                }
+            }
+
+            if (hasCustomApiKey) {
+                Surface(
+                    onClick = onOpenSettings,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    modifier = Modifier.testTag("scan_custom_key_badge")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Scanning with your Gemini API key • Manage",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
                 }
             }
 

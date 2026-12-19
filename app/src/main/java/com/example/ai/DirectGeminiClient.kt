@@ -1,0 +1,237 @@
+package com.example.ai
+
+import android.graphics.Bitmap
+import android.util.Base64
+import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+private const val TAG = "DirectGeminiClient"
+private const val GEMINI_API_HOST = "generativelanguage.googleapis.com"
+private const val PRIMARY_DIRECT_MODEL = "gemini-2.5-flash"
+private const val FALLBACK_DIRECT_MODEL = "gemini-2.5-flash-lite"
+private const val CONNECT_TIMEOUT_MS = 15_000
+private const val READ_TIMEOUT_MS = 35_000
+
+/**
+ * Lightweight HTTPS client for calling the Gemini Developer API directly with an
+ * end-user-supplied API key (sent via the `x-goog-api-key` header, never in the URL).
+ */
+internal object DirectGeminiClient {
+
+    suspend fun generateReceiptJson(
+        apiKey: String,
+        systemPrompt: String,
+        userText: String,
+        bitmap: Bitmap? = null
+    ): String = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        require(cleanKey.isNotEmpty()) { "API key is empty." }
+
+        val requestBody = buildRequestBody(systemPrompt, userText, bitmap)
+        val models = listOf(PRIMARY_DIRECT_MODEL, FALLBACK_DIRECT_MODEL)
+        var lastError: Exception? = null
+
+        for ((index, model) in models.withIndex()) {
+            try {
+                return@withContext executeRequest(cleanKey, model, requestBody)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: DirectGeminiApiException) {
+                lastError = e
+                val shouldFallback = index < models.lastIndex && e.isTransient
+                if (!shouldFallback) throw e
+                Log.w(TAG, "Direct Gemini model $model failed with HTTP ${e.statusCode}; trying fallback")
+            } catch (e: IOException) {
+                lastError = e
+                if (index == models.lastIndex) {
+                    throw IOException("Network error contacting Gemini API with your key. Please check your connection.")
+                }
+                Log.w(TAG, "Direct Gemini model $model hit network error; trying fallback", e)
+            }
+        }
+        throw lastError ?: IllegalStateException("Failed to analyze receipt with your Gemini API key.")
+    }
+
+    private fun executeRequest(apiKey: String, model: String, payload: String): String {
+        val url = URL("https://$GEMINI_API_HOST/v1beta/models/$model:generateContent")
+        require(url.protocol == "https" && url.host == GEMINI_API_HOST) {
+            "Invalid Gemini API endpoint."
+        }
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            instanceFollowRedirects = false
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("x-goog-api-key", apiKey)
+        }
+        return try {
+            conn.outputStream.use { out ->
+                out.write(payload.toByteArray(Charsets.UTF_8))
+            }
+            val statusCode = conn.responseCode
+            val responseStream = if (statusCode in 200..299) conn.inputStream else conn.errorStream
+            val bodyText = responseStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+
+            if (statusCode !in 200..299) {
+                throw mapHttpError(statusCode, bodyText)
+            }
+            extractCandidateText(bodyText)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun mapHttpError(statusCode: Int, bodyText: String): DirectGeminiApiException {
+        val apiMessage = try {
+            JSONObject(bodyText).optJSONObject("error")?.optString("message", "").orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        val isKeyIssue = statusCode == 401 || statusCode == 403 ||
+            (statusCode == 400 && apiMessage.contains("api key", ignoreCase = true))
+        val userMessage = when {
+            isKeyIssue -> "Your Gemini API key was rejected. Check or update it in Settings & About."
+            statusCode == 429 -> "Your Gemini API key hit its rate limit or quota. Please try again later."
+            statusCode == 404 -> "The selected Gemini model is unavailable for this API key."
+            statusCode in 500..599 -> "Gemini service is temporarily unavailable. Please try again."
+            else -> "Gemini API request failed (HTTP $statusCode). Check your API key in Settings & About."
+        }
+        val isTransient = statusCode == 429 || statusCode in 500..599
+        return DirectGeminiApiException(statusCode, isTransient, userMessage)
+    }
+
+    private fun extractCandidateText(bodyText: String): String {
+        val root = JSONObject(bodyText)
+        val candidates = root.optJSONArray("candidates")
+        if (candidates == null || candidates.length() == 0) {
+            throw IllegalStateException("AI returned no result for this receipt. Please try a clearer photo.")
+        }
+        val parts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+        val text = buildString {
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val piece = parts.optJSONObject(i)?.optString("text", "").orEmpty()
+                    if (piece.isNotEmpty()) append(piece)
+                }
+            }
+        }
+        if (text.isBlank()) {
+            throw IllegalStateException("AI returned an empty response. Please try a clearer receipt photo.")
+        }
+        return text
+    }
+
+    private fun buildRequestBody(
+        systemPrompt: String,
+        userText: String,
+        bitmap: Bitmap?
+    ): String {
+        val parts = JSONArray()
+        if (bitmap != null) {
+            val stream = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, stream)
+            val imageB64 = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
+            parts.put(
+                JSONObject().put(
+                    "inline_data",
+                    JSONObject()
+                        .put("mime_type", "image/jpeg")
+                        .put("data", imageB64)
+                )
+            )
+        }
+        parts.put(JSONObject().put("text", userText))
+
+        val generationConfig = JSONObject()
+            .put("response_mime_type", "application/json")
+            .put("response_schema", buildReceiptJsonSchema())
+            .put("max_output_tokens", 8192)
+
+        return JSONObject()
+            .put(
+                "system_instruction",
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+            )
+            .put(
+                "contents",
+                JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
+            )
+            .put("generation_config", generationConfig)
+            .toString()
+    }
+
+    private fun buildReceiptJsonSchema(): JSONObject {
+        val lineItemProps = JSONObject()
+            .put("name", schemaString("Clean item name from the receipt"))
+            .put("quantity", schemaNumber("Quantity or weight purchased (default 1.0)"))
+            .put("unitPrice", schemaNumber("Unit price per item or weight unit"))
+            .put("lineTotal", schemaNumber("Total line price"))
+            .put("itemCategory", schemaString("Produce, Dairy, Meat & Deli, Bakery, Pantry, Beverages, Frozen, Snacks, Household, or Other"))
+
+        val lineItemsSchema = JSONObject()
+            .put("type", "ARRAY")
+            .put("description", "Line items extracted from the receipt")
+            .put(
+                "items",
+                JSONObject()
+                    .put("type", "OBJECT")
+                    .put("properties", lineItemProps)
+            )
+
+        val props = JSONObject()
+            .put("receiptType", schemaEnum(listOf("GAS", "GROCERY", "TRANSIT", "PRESCRIPTION", "MISC"), "Receipt category"))
+            .put("customCategory", schemaString("Short 1-2 word category label when receiptType is MISC, else empty string"))
+            .put("merchantName", schemaString("Store or gas station name"))
+            .put("merchantAddress", schemaString("Optional store/station address"))
+            .put("region", schemaString("City or region from receipt header/address"))
+            .put("provinceState", schemaString("Province or state code/name"))
+            .put("country", schemaString("Country name e.g. Canada or USA"))
+            .put("purchaseDate", schemaString("Purchase date in YYYY-MM-DD format"))
+            .put("subtotal", schemaNumber("Subtotal before tax"))
+            .put("tax", schemaNumber("Sales tax / GST / HST amount"))
+            .put("total", schemaNumber("Final total charged"))
+            .put("paymentMethod", schemaString("Payment network or type"))
+            .put("cardLast4", schemaString("Exactly 4 trailing card digits if visible, else empty string"))
+            .put("fuelUnit", schemaEnum(listOf("GAL", "L"), "L for liters or GAL for gallons"))
+            .put("distanceUnit", schemaEnum(listOf("MI", "KM"), "KM or MI"))
+            .put("fuelVolume", schemaNumber("Total fuel volume in fuelUnit (0 for non-gas)"))
+            .put("pricePerUnit", schemaNumber("Fuel price per liter or gallon in fuelUnit"))
+            .put("fuelGrade", schemaString("Fuel grade like Regular 87 or Diesel"))
+            .put("odometer", schemaNumber("Total lifetime dashboard odometer reading. 0 if absent."))
+            .put("distanceTraveled", schemaNumber("Trip meter or manual distance since last fill-up. 0 if absent."))
+            .put("notes", schemaString("Brief note or empty string"))
+            .put("lineItems", lineItemsSchema)
+
+        return JSONObject()
+            .put("type", "OBJECT")
+            .put("properties", props)
+    }
+
+    private fun schemaString(description: String): JSONObject =
+        JSONObject().put("type", "STRING").put("description", description)
+
+    private fun schemaNumber(description: String): JSONObject =
+        JSONObject().put("type", "NUMBER").put("description", description)
+
+    private fun schemaEnum(values: List<String>, description: String): JSONObject =
+        JSONObject()
+            .put("type", "STRING")
+            .put("description", description)
+            .put("enum", JSONArray(values))
+}
+
+internal class DirectGeminiApiException(
+    val statusCode: Int,
+    val isTransient: Boolean,
+    message: String
+) : Exception(message)

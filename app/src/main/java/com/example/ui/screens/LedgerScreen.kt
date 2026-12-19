@@ -394,7 +394,7 @@ fun LedgerScreen(
                                         DropdownMenuItem(text = { Text(userEmail, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = {}, enabled = false)
                                     }
                                     DropdownMenuItem(leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null) }, text = { Text("Vaults & Households") }, onClick = { menuExpanded = false; onOpenHousehold() })
-                                    DropdownMenuItem(leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) }, text = { Text("About SnapLedger") }, onClick = { menuExpanded = false; onOpenAbout() })
+                                    DropdownMenuItem(leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) }, text = { Text("Settings & About") }, onClick = { menuExpanded = false; onOpenAbout() })
                                     DropdownMenuItem(leadingIcon = { Icon(Icons.Rounded.Logout, contentDescription = null) }, text = { Text(if (userEmail == "Preview Mode") "Sign in with Google" else "Sign out") }, onClick = { menuExpanded = false; onSignOut() })
                                 }
                             }
