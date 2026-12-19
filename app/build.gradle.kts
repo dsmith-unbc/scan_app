@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.snapledger.kqzmtp"
     minSdk = 24
     targetSdk = 37
-    versionCode = 10
-    versionName = "10.0"
+    versionCode = 12
+    versionName = "12.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
