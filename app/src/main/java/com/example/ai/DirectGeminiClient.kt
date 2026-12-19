@@ -191,7 +191,7 @@ internal object DirectGeminiClient {
         val props = JSONObject()
             .put("receiptType", schemaEnum(listOf("GAS", "GROCERY", "TRANSIT", "PRESCRIPTION", "WARRANTY", "MISC"), "Receipt category"))
             .put("customCategory", schemaString("Short 1-2 word category label when receiptType is MISC, else empty string"))
-            .put("prescriptionCategory", schemaEnum(listOf("", "PHARMACY", "EYE_CARE"), "PHARMACY for pharmacy Rx, EYE_CARE for optometrists/eye exams/contacts/glasses/optical payment slips, else empty"))
+            .put("prescriptionCategory", schemaEnum(listOf("PHARMACY", "EYE_CARE", "NONE"), "PHARMACY for pharmacy Rx, EYE_CARE for optometrists/eye exams/contacts/glasses/optical payment slips, or NONE for non-prescription receipts"))
             .put("warrantyProduct", schemaString("Product or item name covered by warranty, else empty string"))
             .put("warrantySerial", schemaString("Serial or model number on warranty receipt, else empty string"))
             .put("warrantyMonths", JSONObject().put("type", "INTEGER").put("description", "Warranty duration in months, or 0 if lifetime/absent"))

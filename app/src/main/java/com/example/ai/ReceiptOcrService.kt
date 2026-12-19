@@ -115,7 +115,7 @@ Rules:
 - If receiptType is "PRESCRIPTION", set prescriptionCategory to:
   - "EYE_CARE" for optometrists, Doctors of Optometry, eye exams, ophthalmologists, contact lenses, eyeglasses, frames, prescription sunglasses, optical stores, or payment slips from an eye clinic.
   - "PHARMACY" for pharmacy/drugstore medications and Rx prescriptions.
-  Otherwise set prescriptionCategory to "".
+  Otherwise set prescriptionCategory to "NONE".
 - If receiptType is "WARRANTY", extract:
   - warrantyProduct: concise product/item name covered by the warranty, else "".
   - warrantySerial: serial number, model number, or IMEI if printed, else "".
@@ -192,8 +192,8 @@ class ReceiptOcrService(
             ),
             "customCategory" to Schema.string("Short 1-2 word category label when receiptType is MISC (e.g. Hardware, Dining, Clothing), else empty string"),
             "prescriptionCategory" to Schema.enumeration(
-                listOf("", "PHARMACY", "EYE_CARE"),
-                "PHARMACY for pharmacy Rx, EYE_CARE for eye doctor/contacts/glasses, or empty string for non-prescription receipts"
+                listOf("PHARMACY", "EYE_CARE", "NONE"),
+                "PHARMACY for pharmacy Rx, EYE_CARE for optometrists/eye exams/contacts/glasses/optical payment slips, or NONE for non-prescription receipts"
             ),
             "warrantyProduct" to Schema.string("Product or item name covered by warranty, else empty string"),
             "warrantySerial" to Schema.string("Serial or model number on warranty receipt, else empty string"),
