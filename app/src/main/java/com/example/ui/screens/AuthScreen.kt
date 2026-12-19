@@ -64,24 +64,29 @@ import com.example.ui.theme.GrocerySageSoft
 
 @Composable
 fun AuthScreen(
+    isFirebaseReady: Boolean = true,
     onAuthSuccess: () -> Unit,
     onSkipSignIn: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            scope = scope,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = {}
-        )
+    LaunchedEffect(isFirebaseReady, credentialManager) {
+        if (isFirebaseReady && credentialManager != null) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                scope = scope,
+                onAuthSuccess = onAuthSuccess,
+                onUnauthenticated = {}
+            )
+        }
     }
 
     Box(
@@ -208,6 +213,23 @@ fun AuthScreen(
                     .fillMaxWidth()
                     .padding(top = 28.dp)
             ) {
+                if (!isFirebaseReady && errorMessage == null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp)
+                    ) {
+                        Text(
+                            text = "Cloud sync isn't configured in this APK build. Tap Skip Sign-In (Preview Mode) to use SnapLedger on-device, or rebuild with google-services.json.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+
                 if (errorMessage != null) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,

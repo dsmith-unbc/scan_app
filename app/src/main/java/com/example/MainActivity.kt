@@ -71,6 +71,7 @@ import com.example.data.ReceiptRepository
 import com.example.data.ReceiptSource
 import com.example.data.ReceiptType
 import com.example.data.configureAppCheck
+import com.example.data.isFirebaseInitialized
 import com.example.data.todayIsoDate
 import com.example.ui.LedgerUiState
 import com.example.ui.ReceiptFilter
@@ -89,6 +90,7 @@ import com.example.ui.screens.ScanScreen
 import com.example.ui.theme.SnapLedgerTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 
 class MainActivity : ComponentActivity() {
@@ -138,26 +140,46 @@ private sealed interface OverlayRoute {
 
 @Composable
 private fun AppContent() {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val context = LocalContext.current
+    val firebaseReady = remember(context) { isFirebaseInitialized(context) }
+    var currentUser by remember(firebaseReady) {
+        mutableStateOf<FirebaseUser?>(
+            if (firebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null
+        )
+    }
     var isPreviewMode by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-            if (auth.currentUser != null) {
-                isPreviewMode = false
+    DisposableEffect(firebaseReady) {
+        if (!firebaseReady) {
+            onDispose {}
+        } else {
+            val auth = runCatching { Firebase.auth }.getOrNull()
+            if (auth == null) {
+                onDispose {}
+            } else {
+                val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                    currentUser = firebaseAuth.currentUser
+                    if (firebaseAuth.currentUser != null) {
+                        isPreviewMode = false
+                    }
+                }
+                auth.addAuthStateListener(listener)
+                onDispose { auth.removeAuthStateListener(listener) }
             }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
     if (user == null && !isPreviewMode) {
         AuthScreen(
+            isFirebaseReady = firebaseReady,
             onAuthSuccess = {
                 isPreviewMode = false
-                currentUser = Firebase.auth.currentUser
+                currentUser = if (firebaseReady) {
+                    runCatching { Firebase.auth.currentUser }.getOrNull()
+                } else {
+                    null
+                }
             },
             onSkipSignIn = { isPreviewMode = true }
         )
@@ -183,7 +205,9 @@ private fun AuthenticatedShell(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     val vm: SnapLedgerViewModel = viewModel(
         key = userId,
