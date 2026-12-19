@@ -10,6 +10,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -35,6 +39,23 @@ jobs:
             "platform-tools" \
             "platforms;android-37.0" \
             "build-tools;37.0.0"
+
+      - name: Setup Firebase config (optional secret)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -f app/google-services.json ]; then
+            echo "Using committed app/google-services.json"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\n\r ' | base64 -d > app/google-services.json
+            fi
+            echo "Restored app/google-services.json from GitHub secret"
+          else
+            echo "::warning::app/google-services.json not found in repo or GOOGLE_SERVICES_JSON secret. APK will compile, but add GOOGLE_SERVICES_JSON secret for Firebase sign-in and sync."
+          fi
 
       - name: Setup debug keystore
         env:
@@ -66,8 +87,8 @@ jobs:
       - name: Read app version
         id: meta
         run: |
-          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')
-          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          VERSION_NAME=$(grep -m1 -E '^\s*versionName\s*=' app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/' | tr -d '\r ')
+          VERSION_CODE=$(grep -m1 -E '^\s*versionCode\s*=' app/build.gradle.kts | sed -E 's/[^0-9]*([0-9]+).*/\1/' | tr -d '\r ')
           VERSION_NAME=${VERSION_NAME:-1.0}
           VERSION_CODE=${VERSION_CODE:-1}
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
@@ -77,6 +98,10 @@ jobs:
 
       - name: Build APK
         run: |
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "::error::Missing gradle/wrapper/gradle-wrapper.jar in repository."
+            exit 1
+          fi
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
           ./gradlew :app:assembleDebug \
@@ -107,7 +132,7 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: SnapLedger v${{ steps.meta.outputs.version_name }} (Build ${{ steps.meta.outputs.version_code }})
           files: ${{ steps.meta.outputs.apk_name }}
-          make_latest: true
+          make_latest: 'true'
           body: |
             Installable Android APK for SnapLedger v${{ steps.meta.outputs.version_name }} (Build ${{ steps.meta.outputs.version_code }}).
             Download the `.apk` file below on your Android device and open it to install.
