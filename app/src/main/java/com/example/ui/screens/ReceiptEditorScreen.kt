@@ -189,6 +189,7 @@ fun ReceiptEditorScreen(
     onScanExtraPhoto: (Uri, (Result<Receipt>) -> Unit) -> Unit = { _, cb ->
         cb(Result.failure(IllegalStateException("AI scanning unavailable.")))
     },
+    hasCustomApiKey: Boolean = false,
     onQuickSaveCard: (CardProfile) -> Unit,
     onSave: (Receipt, List<ByteArray>, Boolean, SaveDestination, Set<String?>) -> Unit,
     onDelete: (String) -> Unit,
@@ -2463,36 +2464,53 @@ fun ReceiptEditorScreen(
             onDismissRequest = { pendingExtraPhotoChoice = null },
             title = { Text("Extra Photo Attached") },
             text = {
-                Text("Photo #${photos.size} has been added to this receipt. Would you like to keep it as a photo copy only, or scan it with AI to append items and notes?")
+                Text(
+                    if (hasCustomApiKey) {
+                        "Photo #${photos.size} has been added to this receipt. Would you like to keep it as a photo copy only, or scan it with AI to append items and notes?"
+                    } else {
+                        "Photo #${photos.size} has been attached. To scan extra photos with AI and append items or notes, add your Gemini API key in Settings & About after saving this receipt."
+                    }
+                )
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        val targetUri = extraChoice.first
-                        pendingExtraPhotoChoice = null
-                        isScanningExtraPhoto = true
-                        onScanExtraPhoto(targetUri) { res ->
-                            isScanningExtraPhoto = false
-                            res.onSuccess { extracted ->
-                                pendingExtraScanResult = extracted
-                            }.onFailure { err ->
-                                onMessage(err.localizedMessage ?: "AI scan failed. Photo is still attached.")
+                if (hasCustomApiKey) {
+                    Button(
+                        onClick = {
+                            val targetUri = extraChoice.first
+                            pendingExtraPhotoChoice = null
+                            isScanningExtraPhoto = true
+                            onScanExtraPhoto(targetUri) { res ->
+                                isScanningExtraPhoto = false
+                                res.onSuccess { extracted ->
+                                    pendingExtraScanResult = extracted
+                                }.onFailure { err ->
+                                    onMessage(err.localizedMessage ?: "AI scan failed. Photo is still attached.")
+                                }
                             }
-                        }
-                    },
-                    modifier = Modifier.testTag("extra_photo_scan_append_button")
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Scan & Append")
+                        },
+                        modifier = Modifier.testTag("extra_photo_scan_append_button")
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Scan & Append")
+                    }
+                } else {
+                    Button(
+                        onClick = { pendingExtraPhotoChoice = null },
+                        modifier = Modifier.testTag("extra_photo_keep_only_button")
+                    ) {
+                        Text("Keep Photo Only")
+                    }
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = { pendingExtraPhotoChoice = null },
-                    modifier = Modifier.testTag("extra_photo_attach_only_button")
-                ) {
-                    Text("Attach Photo Only")
+                if (hasCustomApiKey) {
+                    TextButton(
+                        onClick = { pendingExtraPhotoChoice = null },
+                        modifier = Modifier.testTag("extra_photo_attach_only_button")
+                    ) {
+                        Text("Attach Photo Only")
+                    }
                 }
             }
         )

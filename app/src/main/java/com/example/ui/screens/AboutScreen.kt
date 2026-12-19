@@ -275,17 +275,17 @@ fun AboutScreen(
                                 color = if (hasCustomApiKey) {
                                     MaterialTheme.colorScheme.primaryContainer
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
+                                    MaterialTheme.colorScheme.tertiaryContainer
                                 }
                             ) {
                                 Text(
-                                    text = if (hasCustomApiKey) "Your Key" else "Built-in",
+                                    text = if (hasCustomApiKey) "Active" else "Key Needed",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (hasCustomApiKey) {
                                         MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                        MaterialTheme.colorScheme.onTertiaryContainer
                                     },
                                     modifier = Modifier
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -295,7 +295,7 @@ fun AboutScreen(
                         }
 
                         Text(
-                            text = "Optional: paste your own Gemini API key so receipt scans run on your own Google AI quota instead of the app's built-in scanner. Your key is encrypted on this device and never synced to the cloud.",
+                            text = "Required for AI receipt scanning: paste your own Gemini API key so scans run on your own Google AI quota. Manual entry, photo storage, households, and Excel export work without a key. Your key is encrypted on this device and never synced to the cloud.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -406,7 +406,7 @@ fun AboutScreen(
                                         apiKeyInput = ""
                                         showApiKeyInput = false
                                         keyStatusIsError = false
-                                        keyStatusMessage = "Key removed. Scans now use the built-in scanner."
+                                        keyStatusMessage = "Key removed. Add a Gemini API key to use AI scanning again."
                                     },
                                     shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(

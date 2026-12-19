@@ -22,49 +22,17 @@ import com.example.data.sanitizeCardLast4
 import com.example.data.sanitizeIsoDate
 import com.example.data.sanitizeOptionalIsoDate
 import com.example.data.todayIsoDate
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.Content
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 
 private const val TAG = "ReceiptOcrService"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val MAX_IMAGE_DIMENSION = 1800
 private const val MAX_SAVED_IMAGE_DIMENSION = 1150
 private const val MAX_SAVED_IMAGE_BYTES = 450_000
-
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded",
-)
 
 private val EYE_CARE_KEYWORDS_REGEX = Regex(
     "\\b(optometr\\w*|ophthalm\\w*|optical|eye\\s*(?:care|doctor|clinic|exam|center|centre)|eyewear|eyeglasses?|prescription\\s*glasses|contact\\s*lens(?:es)?|vision\\s*(?:care|center|clinic|works)|doctors?\\s*of\\s*optometry|lenscrafters|pearle\\s*vision|warby\\s*parker|bailey\\s*nelson|bifocal|progressive\\s*lens\\w*|spherical|toric|multifocal|astigmatism)\\b",
@@ -174,158 +142,43 @@ class ReceiptOcrService(
         apiKeyStore?.clearApiKey()
     }
 
-    private val lineItemSchema = Schema.obj(
-        properties = mapOf(
-            "name" to Schema.string(description = "Clean item name from the receipt"),
-            "quantity" to Schema.double(description = "Quantity or weight purchased (default 1.0)"),
-            "unitPrice" to Schema.double(description = "Unit price per item or weight unit"),
-            "lineTotal" to Schema.double(description = "Total line price"),
-            "itemCategory" to Schema.string(description = "Produce, Dairy, Meat & Deli, Bakery, Pantry, Beverages, Frozen, Snacks, Household, or Other")
-        )
-    )
-
-    private val receiptSchema = Schema.obj(
-        properties = mapOf(
-            "receiptType" to Schema.enumeration(
-                listOf("GAS", "GROCERY", "TRANSIT", "PRESCRIPTION", "WARRANTY", "MISC"),
-                "GAS, GROCERY, TRANSIT, PRESCRIPTION, WARRANTY, or MISC"
-            ),
-            "customCategory" to Schema.string("Short 1-2 word category label when receiptType is MISC (e.g. Hardware, Dining, Clothing), else empty string"),
-            "prescriptionCategory" to Schema.enumeration(
-                listOf("PHARMACY", "EYE_CARE", "NONE"),
-                "PHARMACY for pharmacy Rx, EYE_CARE for optometrists/eye exams/contacts/glasses/optical payment slips, or NONE for non-prescription receipts"
-            ),
-            "warrantyProduct" to Schema.string("Product or item name covered by warranty, else empty string"),
-            "warrantySerial" to Schema.string("Serial or model number on warranty receipt, else empty string"),
-            "warrantyMonths" to Schema.integer("Warranty duration in months (e.g. 12, 24, 60, 120), or 0 if lifetime/absent"),
-            "warrantyLifetime" to Schema.boolean("True only if lifetime warranty is explicitly listed"),
-            "warrantyExpiryDate" to Schema.string("Warranty expiry date in YYYY-MM-DD format if visible or derivable, else empty string"),
-            "merchantName" to Schema.string("Store or gas station name"),
-            "merchantAddress" to Schema.string("Optional store/station address"),
-            "region" to Schema.string("City or region from receipt header/address"),
-            "provinceState" to Schema.string("Province or state code/name"),
-            "country" to Schema.string("Country name e.g. Canada or USA"),
-            "purchaseDate" to Schema.string("Purchase date in YYYY-MM-DD format"),
-            "subtotal" to Schema.double("Subtotal before tax"),
-            "tax" to Schema.double("Sales tax / GST / HST amount"),
-            "total" to Schema.double("Final total charged"),
-            "paymentMethod" to Schema.string("Payment network or type"),
-            "cardLast4" to Schema.string("Exactly 4 trailing card digits if visible, else empty string"),
-            "fuelUnit" to Schema.enumeration(listOf("GAL", "L"), "L for liters or GAL for gallons"),
-            "distanceUnit" to Schema.enumeration(listOf("MI", "KM"), "KM or MI"),
-            "fuelVolume" to Schema.double("Total fuel volume in fuelUnit (0 for groceries)"),
-            "pricePerUnit" to Schema.double("Fuel price per liter or gallon in fuelUnit"),
-            "fuelGrade" to Schema.string("Fuel grade like Regular 87 or Diesel"),
-            "odometer" to Schema.double("Total lifetime dashboard odometer reading (typically 5-7 digits or labeled ODO, to 0.1 decimal place). NEVER a trip meter or handwritten fill-up distance. 0 if absent."),
-            "distanceTraveled" to Schema.double("Trip meter or manual distance since last fill-up (typically 2-4 digits, e.g. handwritten on receipt or labeled Trip/Dist, to 0.1 decimal place) in distanceUnit. Never duplicate into odometer. 0 if absent."),
-            "notes" to Schema.string("Brief note or empty string"),
-            "lineItems" to Schema.array(lineItemSchema, "Grocery or itemized line items extracted from the receipt")
-        )
-    )
-
-    private fun buildConfig(level: ThinkingLevel) = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = receiptSchema
-        maxOutputTokens = 8192
-        thinkingConfig = thinkingConfig { thinkingLevel = level }
-    }
-
-    private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = buildConfig(level),
-            systemInstruction = content { text(RECEIPT_EXTRACTION_PROMPT) }
-        )
-
-    private val primaryModel by lazy { createModel("gemini-4-hydrogen", ThinkingLevel.LOW) }
-    private val fallbackModel by lazy { createModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL) }
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) return true
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) return false
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { it in message }
-        }
-        return false
-    }
-
-    private suspend fun <T> runWithFallback(block: suspend (GenerativeModel) -> T): T {
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary OCR model timed out after ${PRIMARY_TIMEOUT_MS}ms; trying fallback", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) throw e
-            Log.w(TAG, "Primary OCR model hit transient error; trying fallback", e)
-        }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
-    }
-
     suspend fun analyzeReceiptImage(context: Context, imageUri: Uri): Receipt {
+        val userKey = apiKeyStore?.getApiKey()
+        if (userKey.isNullOrBlank()) {
+            throw IllegalStateException("Add your Gemini API key in Settings & About to scan receipts with AI.")
+        }
+
         val bitmap = withContext(Dispatchers.IO) {
             decodeScaledBitmap(context, imageUri)
         } ?: throw IllegalArgumentException("Could not read the selected image. Please try another photo.")
 
         val userPrompt = "Analyze this receipt, invoice, or payment slip image and extract all structured fields including eye-care/optometry details, grouped line items, card last 4 digits, DD/MM/YYYY or YYYY-MM-DD dates, fuel units (L or GAL), and location (region/provinceState/country). Today's date is ${todayIsoDate()}."
-        val userKey = apiKeyStore?.getApiKey()
-        if (!userKey.isNullOrBlank()) {
-            return try {
-                val jsonString = DirectGeminiClient.generateReceiptJson(
-                    apiKey = userKey,
-                    systemPrompt = RECEIPT_EXTRACTION_PROMPT,
-                    userText = userPrompt,
-                    bitmap = bitmap
-                )
-                parseReceiptJson(jsonString)
-            } finally {
-                bitmap.recycle()
-            }
-        }
-
-        val promptContent: Content = content {
-            image(bitmap)
-            text(userPrompt)
-        }
-        return executeExtraction(promptContent)
-    }
-
-    suspend fun analyzeReceiptText(rawText: String): Receipt {
-        require(rawText.isNotBlank()) { "Please paste receipt text first." }
-        val userPrompt = "Analyze the following raw receipt text and extract all structured fields including card last 4 digits, fuel units (L or GAL), and location. Today's date is ${todayIsoDate()}.\n\n$rawText"
-        val userKey = apiKeyStore?.getApiKey()
-        if (!userKey.isNullOrBlank()) {
+        return try {
             val jsonString = DirectGeminiClient.generateReceiptJson(
                 apiKey = userKey,
                 systemPrompt = RECEIPT_EXTRACTION_PROMPT,
                 userText = userPrompt,
-                bitmap = null
+                bitmap = bitmap
             )
-            return parseReceiptJson(jsonString)
+            parseReceiptJson(jsonString)
+        } finally {
+            bitmap.recycle()
         }
-
-        val promptContent: Content = content {
-            text(userPrompt)
-        }
-        return executeExtraction(promptContent)
     }
 
-    private suspend fun executeExtraction(promptContent: Content): Receipt {
-        val jsonString = runWithFallback { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(promptContent).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) buffer.append(delta)
-            }
-            buffer.toString()
+    suspend fun analyzeReceiptText(rawText: String): Receipt {
+        require(rawText.isNotBlank()) { "Please paste receipt text first." }
+        val userKey = apiKeyStore?.getApiKey()
+        if (userKey.isNullOrBlank()) {
+            throw IllegalStateException("Add your Gemini API key in Settings & About to extract receipt text with AI.")
         }
-        if (jsonString.isBlank()) {
-            throw IllegalStateException("AI returned an empty response. Please try a clearer receipt photo.")
-        }
+        val userPrompt = "Analyze the following raw receipt text and extract all structured fields including card last 4 digits, fuel units (L or GAL), and location. Today's date is ${todayIsoDate()}.\n\n$rawText"
+        val jsonString = DirectGeminiClient.generateReceiptJson(
+            apiKey = userKey,
+            systemPrompt = RECEIPT_EXTRACTION_PROMPT,
+            userText = userPrompt,
+            bitmap = null
+        )
         return parseReceiptJson(jsonString)
     }
 

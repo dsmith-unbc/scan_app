@@ -403,6 +403,7 @@ private fun AuthenticatedShell(
                 onLoadStoredImages = { recId, imgCount -> vm.loadReceiptImages(recId, imgCount) },
                 onCompressPickedImage = { uri, cb -> vm.compressPhotoForEditor(context, uri, cb) },
                 onScanExtraPhoto = { uri, cb -> vm.scanExtraPhotoForAppend(context, uri, cb) },
+                hasCustomApiKey = hasCustomApiKey,
                 onQuickSaveCard = { vm.saveCardProfile(it) },
                 onSave = { updated, updatedPhotos, photosChanged, destination, additionalScopes ->
                     if (batchId != null) {

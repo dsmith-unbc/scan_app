@@ -317,7 +317,7 @@ fun AuthScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Preview Mode stays on-device; sign in with Google to cloud sync & scan.",
+                    text = "Preview Mode stays on-device; sign in with Google to cloud sync across devices.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.align(Alignment.CenterHorizontally)

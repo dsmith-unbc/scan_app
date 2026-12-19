@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -37,6 +39,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.TextSnippet
@@ -170,7 +174,7 @@ fun ScanScreen(
                         text = if (hasCustomApiKey) {
                             "Using your personal Gemini API key"
                         } else {
-                            "Upload a gas, grocery, transit, Rx/eye care, or warranty receipt"
+                            "Add your Gemini API key for AI OCR, or enter manually"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (hasCustomApiKey) {
@@ -206,6 +210,93 @@ fun ScanScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
+                    }
+                }
+            } else {
+                var browserError by remember { mutableStateOf<String?>(null) }
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("scan_api_key_required_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = "Gemini API Key Required for AI Scan",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                        Text(
+                            text = "Every user runs AI receipt scanning on their own Gemini API quota. Your key stays encrypted on this device. Manual entry, photo storage, households, and Excel export work without a key.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = onOpenSettings,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("scan_add_api_key_button")
+                            ) {
+                                Text("Add API Key")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    browserError = null
+                                    val intent = Intent(
+                                        Intent.ACTION_VIEW,
+                                        Uri.parse("https://aistudio.google.com/apikey")
+                                    ).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    try {
+                                        context.startActivity(intent)
+                                    } catch (_: ActivityNotFoundException) {
+                                        browserError = "Visit aistudio.google.com/apikey in a browser to create a free key."
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("scan_get_free_key_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Get Key", maxLines = 1)
+                            }
+                        }
+                        if (browserError != null) {
+                            Text(
+                                text = browserError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
                     }
                 }
             }
@@ -250,7 +341,19 @@ fun ScanScreen(
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (scanState.previewUri != null) {
+                                if (!hasCustomApiKey) {
+                                    Button(
+                                        onClick = onOpenSettings,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("scan_error_add_key_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Add API Key")
+                                    }
+                                } else if (scanState.previewUri != null) {
                                     Button(
                                         onClick = { onAnalyzeImage(scanState.previewUri) },
                                         shape = RoundedCornerShape(12.dp),
@@ -325,6 +428,7 @@ fun ScanScreen(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
+                                enabled = hasCustomApiKey,
                                 shape = RoundedCornerShape(16.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary
@@ -345,6 +449,7 @@ fun ScanScreen(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
+                                enabled = hasCustomApiKey,
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -362,6 +467,7 @@ fun ScanScreen(
                                     pendingCameraUri = uri
                                     cameraLauncher.launch(uri)
                                 },
+                                enabled = hasCustomApiKey,
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -437,7 +543,7 @@ fun ScanScreen(
                                 )
                                 Button(
                                     onClick = { onAnalyzeText(rawReceiptText) },
-                                    enabled = rawReceiptText.isNotBlank(),
+                                    enabled = hasCustomApiKey && rawReceiptText.isNotBlank(),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -446,7 +552,7 @@ fun ScanScreen(
                                 ) {
                                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Extract Fields with AI")
+                                    Text(if (hasCustomApiKey) "Extract Fields with AI" else "Add API Key to Extract")
                                 }
                             }
                         }
