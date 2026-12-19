@@ -506,7 +506,9 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
     suspend fun saveUserPreferences(
         defaultGasTargets: List<String>,
         defaultGroceryTargets: List<String>,
-        defaultTransitTargets: List<String> = emptyList()
+        defaultTransitTargets: List<String> = emptyList(),
+        defaultPrescriptionTargets: List<String> = emptyList(),
+        defaultMiscTargets: List<String> = emptyList()
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/settings/preferences"
         return try {
@@ -514,6 +516,8 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
             val cleanGas = defaultGasTargets.filter { it.isNotBlank() }.distinct().take(15)
             val cleanGrocery = defaultGroceryTargets.filter { it.isNotBlank() }.distinct().take(15)
             val cleanTransit = defaultTransitTargets.filter { it.isNotBlank() }.distinct().take(15)
+            val cleanPrescription = defaultPrescriptionTargets.filter { it.isNotBlank() }.distinct().take(15)
+            val cleanMisc = defaultMiscTargets.filter { it.isNotBlank() }.distinct().take(15)
             val docRef = db.collection("users").document(uid).collection("settings").document("preferences")
             docPath = docRef.path
             val exists = docRef.get().await().exists()
@@ -523,6 +527,8 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
                         "defaultGasTargets" to cleanGas,
                         "defaultGroceryTargets" to cleanGrocery,
                         "defaultTransitTargets" to cleanTransit,
+                        "defaultPrescriptionTargets" to cleanPrescription,
+                        "defaultMiscTargets" to cleanMisc,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -533,6 +539,8 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
                         "defaultGasTargets" to cleanGas,
                         "defaultGroceryTargets" to cleanGrocery,
                         "defaultTransitTargets" to cleanTransit,
+                        "defaultPrescriptionTargets" to cleanPrescription,
+                        "defaultMiscTargets" to cleanMisc,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )

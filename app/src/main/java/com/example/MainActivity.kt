@@ -67,9 +67,11 @@ import com.example.auth.signOutUser
 import com.example.data.Receipt
 import com.example.data.ReceiptRepository
 import com.example.data.ReceiptSource
+import com.example.data.ReceiptType
 import com.example.data.configureAppCheck
 import com.example.data.todayIsoDate
 import com.example.ui.LedgerUiState
+import com.example.ui.ReceiptFilter
 import com.example.ui.SnapLedgerViewModel
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AuthScreen
@@ -202,6 +204,9 @@ private fun AuthenticatedShell(
     val gasSortMode by vm.gasSortMode.collectAsStateWithLifecycle()
     val grocerySortMode by vm.grocerySortMode.collectAsStateWithLifecycle()
     val transitSortMode by vm.transitSortMode.collectAsStateWithLifecycle()
+    val prescriptionSortMode by vm.prescriptionSortMode.collectAsStateWithLifecycle()
+    val miscSortMode by vm.miscSortMode.collectAsStateWithLifecycle()
+    val selectedMiscCategory by vm.selectedMiscCategory.collectAsStateWithLifecycle()
     val scanState by vm.scanState.collectAsStateWithLifecycle()
     val isSaving by vm.isSaving.collectAsStateWithLifecycle()
     val batchItems by vm.batchItems.collectAsStateWithLifecycle()
@@ -548,15 +553,30 @@ private fun AuthenticatedShell(
                                     gasSortMode = gasSortMode,
                                     grocerySortMode = grocerySortMode,
                                     transitSortMode = transitSortMode,
+                                    prescriptionSortMode = prescriptionSortMode,
+                                    miscSortMode = miscSortMode,
+                                    selectedMiscCategory = selectedMiscCategory,
                                     onSearchChange = vm::updateSearchQuery,
                                     onFilterChange = vm::selectFilter,
                                     onGasSortChange = vm::selectGasSortMode,
                                     onGrocerySortChange = vm::selectGrocerySortMode,
                                     onTransitSortChange = vm::selectTransitSortMode,
+                                    onPrescriptionSortChange = vm::selectPrescriptionSortMode,
+                                    onMiscSortChange = vm::selectMiscSortMode,
+                                    onSelectMiscCategory = vm::selectMiscCategory,
                                     onOpenScan = { overlay = OverlayRoute.Scan },
                                     onManualAdd = {
+                                        val preselectedType = when (selectedFilter) {
+                                            ReceiptFilter.GAS -> ReceiptType.GAS
+                                            ReceiptFilter.TRANSIT -> ReceiptType.TRANSIT
+                                            ReceiptFilter.PRESCRIPTION -> ReceiptType.PRESCRIPTION
+                                            ReceiptFilter.MISC -> ReceiptType.MISC
+                                            ReceiptFilter.GROCERY, ReceiptFilter.ALL -> ReceiptType.GROCERY
+                                        }
                                         overlay = OverlayRoute.Edit(
                                             receipt = Receipt(
+                                                receiptType = preselectedType.wireValue,
+                                                customCategory = if (preselectedType == ReceiptType.MISC) selectedMiscCategory.orEmpty() else "",
                                                 purchaseDate = todayIsoDate(),
                                                 source = ReceiptSource.MANUAL.wireValue
                                             ),

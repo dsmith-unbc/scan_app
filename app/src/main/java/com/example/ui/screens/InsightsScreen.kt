@@ -20,8 +20,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.DirectionsTransit
 import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.ShoppingBasket
 import androidx.compose.material.icons.rounded.Storefront
@@ -60,6 +62,8 @@ import com.example.data.formatMonthYearLabel
 import com.example.ui.LedgerUiState
 import com.example.ui.theme.FuelAmber
 import com.example.ui.theme.GrocerySage
+import com.example.ui.theme.MiscSlate
+import com.example.ui.theme.RxViolet
 import com.example.ui.theme.TransitBlue
 import com.example.ui.theme.monoAmountStyle
 
@@ -96,9 +100,11 @@ private data class MonthlySpendPoint(
     val label: String,
     val gas: Double,
     val grocery: Double,
-    val transit: Double
+    val transit: Double,
+    val rx: Double,
+    val misc: Double
 ) {
-    val total: Double get() = gas + grocery + transit
+    val total: Double get() = gas + grocery + transit + rx + misc
 }
 
 @Composable
@@ -114,11 +120,15 @@ fun InsightsScreen(
     val gasReceipts = remember(receipts) { receipts.filter { it.parsedType == ReceiptType.GAS } }
     val groceryReceipts = remember(receipts) { receipts.filter { it.parsedType == ReceiptType.GROCERY } }
     val transitReceipts = remember(receipts) { receipts.filter { it.parsedType == ReceiptType.TRANSIT } }
+    val rxReceipts = remember(receipts) { receipts.filter { it.parsedType == ReceiptType.PRESCRIPTION } }
+    val miscReceipts = remember(receipts) { receipts.filter { it.parsedType == ReceiptType.MISC } }
 
     val totalSpend = remember(receipts) { receipts.sumOf { it.total } }
     val gasSpend = remember(gasReceipts) { gasReceipts.sumOf { it.total } }
     val grocerySpend = remember(groceryReceipts) { groceryReceipts.sumOf { it.total } }
     val transitSpend = remember(transitReceipts) { transitReceipts.sumOf { it.total } }
+    val rxSpend = remember(rxReceipts) { rxReceipts.sumOf { it.total } }
+    val miscSpend = remember(miscReceipts) { miscReceipts.sumOf { it.total } }
 
     val totalLiters = remember(gasReceipts) { gasReceipts.sumOf { it.volumeInLiters } }
     val totalGallons = remember(gasReceipts) { gasReceipts.sumOf { it.volumeInGallons } }
@@ -201,6 +211,36 @@ fun InsightsScreen(
             .take(8)
     }
 
+    val rxByYear = remember(rxReceipts) {
+        rxReceipts
+            .groupBy { it.yearString.ifBlank { "Unknown" } }
+            .entries
+            .sortedByDescending { it.key }
+            .map { (year, list) ->
+                GroceryGroupStat(
+                    label = "Tax Year $year",
+                    totalSpend = list.sumOf { it.total },
+                    visits = list.size
+                )
+            }
+    }
+
+    val miscByCategory = remember(miscReceipts) {
+        miscReceipts
+            .groupBy { it.customCategory.trim().ifBlank { "Uncategorized" }.lowercase() }
+            .values
+            .map { list ->
+                val displayCat = list.first().customCategory.trim().ifBlank { "Uncategorized" }
+                GroceryGroupStat(
+                    label = displayCat,
+                    totalSpend = list.sumOf { it.total },
+                    visits = list.size
+                )
+            }
+            .sortedByDescending { it.totalSpend }
+            .take(8)
+    }
+
     val monthlyTrend = remember(receipts) {
         receipts
             .filter { it.purchaseDate.length >= 7 }
@@ -214,7 +254,9 @@ fun InsightsScreen(
                     label = formatMonthLabel(month),
                     gas = list.filter { it.parsedType == ReceiptType.GAS }.sumOf { it.total },
                     grocery = list.filter { it.parsedType == ReceiptType.GROCERY }.sumOf { it.total },
-                    transit = list.filter { it.parsedType == ReceiptType.TRANSIT }.sumOf { it.total }
+                    transit = list.filter { it.parsedType == ReceiptType.TRANSIT }.sumOf { it.total },
+                    rx = list.filter { it.parsedType == ReceiptType.PRESCRIPTION }.sumOf { it.total },
+                    misc = list.filter { it.parsedType == ReceiptType.MISC }.sumOf { it.total }
                 )
             }
     }
@@ -257,7 +299,7 @@ fun InsightsScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Gas, grocery & transit breakdown across ${receipts.size} receipts",
+                        text = "Gas, grocery, transit, Rx & misc across ${receipts.size} receipts",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -282,7 +324,7 @@ fun InsightsScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "Scan or add a gas, grocery, or transit receipt to compare fuel prices by region, seasonal grocery spend, transit providers, and monthly totals.",
+                                text = "Scan or add receipts to compare fuel prices by region, seasonal grocery spend, transit providers, annual Rx tax totals, and miscellaneous categories.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -307,7 +349,9 @@ fun InsightsScreen(
                         ) {
                             val gasSweep = if (totalSpend > 0.0) (gasSpend / totalSpend * 360.0).toFloat() else 0f
                             val grocerySweep = if (totalSpend > 0.0) (grocerySpend / totalSpend * 360.0).toFloat() else 0f
-                            val transitSweep = if (totalSpend > 0.0) (360f - gasSweep - grocerySweep).coerceAtLeast(0f) else 0f
+                            val transitSweep = if (totalSpend > 0.0) (transitSpend / totalSpend * 360.0).toFloat() else 0f
+                            val rxSweep = if (totalSpend > 0.0) (rxSpend / totalSpend * 360.0).toFloat() else 0f
+                            val miscSweep = if (totalSpend > 0.0) (360f - gasSweep - grocerySweep - transitSweep - rxSweep).coerceAtLeast(0f) else 0f
                             val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                             Box(
                                 modifier = Modifier.size(124.dp),
@@ -329,33 +373,60 @@ fun InsightsScreen(
                                         style = Stroke(width = strokeWidth)
                                     )
                                     if (totalSpend > 0.0) {
+                                        var angle = -90f
                                         if (gasSweep > 0f) {
                                             drawArc(
                                                 color = FuelAmber,
-                                                startAngle = -90f,
+                                                startAngle = angle,
                                                 sweepAngle = gasSweep,
                                                 useCenter = false,
                                                 topLeft = topLeft,
                                                 size = arcSize,
                                                 style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
                                             )
+                                            angle += gasSweep
                                         }
                                         if (grocerySweep > 0f) {
                                             drawArc(
                                                 color = GrocerySage,
-                                                startAngle = -90f + gasSweep,
+                                                startAngle = angle,
                                                 sweepAngle = grocerySweep,
                                                 useCenter = false,
                                                 topLeft = topLeft,
                                                 size = arcSize,
                                                 style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
                                             )
+                                            angle += grocerySweep
                                         }
                                         if (transitSweep > 0f) {
                                             drawArc(
                                                 color = TransitBlue,
-                                                startAngle = -90f + gasSweep + grocerySweep,
+                                                startAngle = angle,
                                                 sweepAngle = transitSweep,
+                                                useCenter = false,
+                                                topLeft = topLeft,
+                                                size = arcSize,
+                                                style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+                                            )
+                                            angle += transitSweep
+                                        }
+                                        if (rxSweep > 0f) {
+                                            drawArc(
+                                                color = RxViolet,
+                                                startAngle = angle,
+                                                sweepAngle = rxSweep,
+                                                useCenter = false,
+                                                topLeft = topLeft,
+                                                size = arcSize,
+                                                style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+                                            )
+                                            angle += rxSweep
+                                        }
+                                        if (miscSweep > 0f) {
+                                            drawArc(
+                                                color = MiscSlate,
+                                                startAngle = angle,
+                                                sweepAngle = miscSweep,
                                                 useCenter = false,
                                                 topLeft = topLeft,
                                                 size = arcSize,
@@ -381,7 +452,7 @@ fun InsightsScreen(
 
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 LegendItem(
                                     color = FuelAmber,
@@ -401,6 +472,22 @@ fun InsightsScreen(
                                     value = formatCurrency(transitSpend),
                                     sub = "${transitReceipts.size} receipts"
                                 )
+                                if (rxReceipts.isNotEmpty()) {
+                                    LegendItem(
+                                        color = RxViolet,
+                                        label = "Prescriptions (Tax)",
+                                        value = formatCurrency(rxSpend),
+                                        sub = "${rxReceipts.size} receipts"
+                                    )
+                                }
+                                if (miscReceipts.isNotEmpty()) {
+                                    LegendItem(
+                                        color = MiscSlate,
+                                        label = "Miscellaneous",
+                                        value = formatCurrency(miscSpend),
+                                        sub = "${miscReceipts.size} receipts"
+                                    )
+                                }
                             }
                         }
                     }
@@ -693,6 +780,130 @@ fun InsightsScreen(
                     }
                 }
 
+                // Prescriptions Tax Years Breakdown
+                if (rxByYear.isNotEmpty()) {
+                    val maxRxYear = rxByYear.maxOfOrNull { it.totalSpend }?.coerceAtLeast(1.0) ?: 1.0
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 1.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Medication, contentDescription = null, tint = RxViolet, modifier = Modifier.size(20.dp))
+                                    Text("Prescriptions by Tax Year", style = MaterialTheme.typography.titleMedium)
+                                }
+                                rxByYear.forEach { yr ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = yr.label,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                                Text(
+                                                    text = "${yr.visits} ${if (yr.visits == 1) "prescription" else "prescriptions"}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Text(
+                                                text = formatCurrency(yr.totalSpend),
+                                                style = monoAmountStyle(14f, FontWeight.SemiBold)
+                                            )
+                                        }
+                                        LinearProgressIndicator(
+                                            progress = { (yr.totalSpend / maxRxYear).toFloat().coerceIn(0f, 1f) },
+                                            color = RxViolet,
+                                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(7.dp)
+                                                .clip(CircleShape)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Miscellaneous Categories Breakdown
+                if (miscByCategory.isNotEmpty()) {
+                    val maxMisc = miscByCategory.maxOfOrNull { it.totalSpend }?.coerceAtLeast(1.0) ?: 1.0
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 1.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Category, contentDescription = null, tint = MiscSlate, modifier = Modifier.size(20.dp))
+                                    Text("Miscellaneous by Category", style = MaterialTheme.typography.titleMedium)
+                                }
+                                miscByCategory.forEach { cat ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = cat.label,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${cat.visits} ${if (cat.visits == 1) "receipt" else "receipts"}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Text(
+                                                text = formatCurrency(cat.totalSpend),
+                                                style = monoAmountStyle(14f, FontWeight.SemiBold)
+                                            )
+                                        }
+                                        LinearProgressIndicator(
+                                            progress = { (cat.totalSpend / maxMisc).toFloat().coerceIn(0f, 1f) },
+                                            color = MiscSlate,
+                                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(7.dp)
+                                                .clip(CircleShape)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Monthly Spend Bar Chart
                 if (monthlyTrend.isNotEmpty()) {
                     item {
@@ -737,30 +948,53 @@ fun InsightsScreen(
                                                     .size(width = 26.dp, height = 100.dp)
                                             ) {
                                                 val totalH = (monthTotal / maxMonth).toFloat() * size.height
+                                                val miscH = if (monthTotal > 0) (point.misc / monthTotal).toFloat() * totalH else 0f
+                                                val rxH = if (monthTotal > 0) (point.rx / monthTotal).toFloat() * totalH else 0f
                                                 val transitH = if (monthTotal > 0) (point.transit / monthTotal).toFloat() * totalH else 0f
                                                 val grocH = if (monthTotal > 0) (point.grocery / monthTotal).toFloat() * totalH else 0f
-                                                val gasH = (totalH - grocH - transitH).coerceAtLeast(0f)
+                                                val gasH = (totalH - grocH - transitH - rxH - miscH).coerceAtLeast(0f)
                                                 val cr = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                                                var yBottom = size.height
+                                                if (miscH > 0f) {
+                                                    drawRoundRect(
+                                                        color = MiscSlate,
+                                                        topLeft = Offset(0f, yBottom - miscH),
+                                                        size = Size(size.width, miscH.coerceAtLeast(3f)),
+                                                        cornerRadius = cr
+                                                    )
+                                                    yBottom -= miscH
+                                                }
+                                                if (rxH > 0f) {
+                                                    drawRoundRect(
+                                                        color = RxViolet,
+                                                        topLeft = Offset(0f, yBottom - rxH),
+                                                        size = Size(size.width, rxH.coerceAtLeast(3f)),
+                                                        cornerRadius = cr
+                                                    )
+                                                    yBottom -= rxH
+                                                }
                                                 if (transitH > 0f) {
                                                     drawRoundRect(
                                                         color = TransitBlue,
-                                                        topLeft = Offset(0f, size.height - transitH),
+                                                        topLeft = Offset(0f, yBottom - transitH),
                                                         size = Size(size.width, transitH.coerceAtLeast(3f)),
                                                         cornerRadius = cr
                                                     )
+                                                    yBottom -= transitH
                                                 }
                                                 if (grocH > 0f) {
                                                     drawRoundRect(
                                                         color = GrocerySage,
-                                                        topLeft = Offset(0f, size.height - transitH - grocH),
+                                                        topLeft = Offset(0f, yBottom - grocH),
                                                         size = Size(size.width, grocH.coerceAtLeast(3f)),
                                                         cornerRadius = cr
                                                     )
+                                                    yBottom -= grocH
                                                 }
                                                 if (gasH > 0f) {
                                                     drawRoundRect(
                                                         color = FuelAmber,
-                                                        topLeft = Offset(0f, size.height - totalH),
+                                                        topLeft = Offset(0f, yBottom - gasH),
                                                         size = Size(size.width, gasH.coerceAtLeast(3f)),
                                                         cornerRadius = cr
                                                     )

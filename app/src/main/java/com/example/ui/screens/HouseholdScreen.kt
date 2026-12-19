@@ -101,7 +101,7 @@ fun HouseholdScreen(
     onCopySharedToPersonal: (Household, (String) -> Unit) -> Unit,
     onSaveGroup: (VaultGroup) -> Unit,
     onDeleteGroup: (String) -> Unit,
-    onSaveDefaults: (List<String>, List<String>, List<String>) -> Unit,
+    onSaveDefaults: (List<String>, List<String>, List<String>, List<String>, List<String>) -> Unit,
     onLeaveOrDelete: (Household) -> Unit,
     onBack: () -> Unit
 ) {

@@ -68,7 +68,9 @@ private enum class ExportScope(val label: String) {
     ALL("All Receipts"),
     GAS("Gas Only"),
     GROCERY("Grocery Only"),
-    TRANSIT("Transit Only")
+    TRANSIT("Transit Only"),
+    PRESCRIPTION("Prescriptions Only"),
+    MISC("Misc Only")
 }
 
 private enum class ExportRange(val label: String) {
@@ -102,6 +104,8 @@ fun ExportScreen(
                 ExportScope.GAS -> r.parsedType == ReceiptType.GAS
                 ExportScope.GROCERY -> r.parsedType == ReceiptType.GROCERY
                 ExportScope.TRANSIT -> r.parsedType == ReceiptType.TRANSIT
+                ExportScope.PRESCRIPTION -> r.parsedType == ReceiptType.PRESCRIPTION
+                ExportScope.MISC -> r.parsedType == ReceiptType.MISC
             }
             val rangeOk = cutoffDate == null || r.purchaseDate >= cutoffDate
             scopeOk && rangeOk
@@ -109,7 +113,8 @@ fun ExportScreen(
     }
 
     val gasCount = remember(filteredReceipts) { filteredReceipts.count { it.parsedType == ReceiptType.GAS } }
-    val transitCount = remember(filteredReceipts) { filteredReceipts.count { it.parsedType == ReceiptType.TRANSIT } }
+    val rxCount = remember(filteredReceipts) { filteredReceipts.count { it.parsedType == ReceiptType.PRESCRIPTION } }
+    val miscCount = remember(filteredReceipts) { filteredReceipts.count { it.parsedType == ReceiptType.MISC } }
     val lineItemCount = remember(filteredReceipts) {
         filteredReceipts
             .filter { it.parsedType == ReceiptType.GROCERY }
@@ -159,7 +164,7 @@ fun ExportScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Generate formatted 5-sheet .xlsx workbooks ready for Excel or Sheets",
+                        text = "Generate formatted 7-sheet .xlsx workbooks ready for Excel or Sheets",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -195,7 +200,7 @@ fun ExportScreen(
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "5-sheet Excel Workbook (.xlsx)",
+                                    text = "7-sheet Excel Workbook (.xlsx)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.72f)
                                 )
@@ -208,7 +213,8 @@ fun ExportScreen(
                         ) {
                             PreviewStat("Receipts", "${filteredReceipts.size}", Modifier.weight(1f))
                             PreviewStat("Gas", "$gasCount", Modifier.weight(1f))
-                            PreviewStat("Transit", "$transitCount", Modifier.weight(1f))
+                            PreviewStat("Rx", "$rxCount", Modifier.weight(1f))
+                            PreviewStat("Misc", "$miscCount", Modifier.weight(1f))
                             PreviewStat("Items", "$lineItemCount", Modifier.weight(1f))
                         }
 
@@ -315,6 +321,14 @@ fun ExportScreen(
                         SheetBullet(
                             "Sheet 5: Transit Log",
                             "TransLink, bus, taxi & BC Ferries trips with provider, buyer, card last 4, location, route notes & totals"
+                        )
+                        SheetBullet(
+                            "Sheet 6: Prescriptions (Tax)",
+                            "Tax year, pharmacy/clinic, patient/buyer, card last 4, subtotal, tax & total paid for tax filing"
+                        )
+                        SheetBullet(
+                            "Sheet 7: Miscellaneous",
+                            "Custom category, merchant/payee, year, buyer, card last 4, location, notes & totals"
                         )
                     }
                 }

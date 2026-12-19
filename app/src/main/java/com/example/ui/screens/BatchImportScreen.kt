@@ -29,12 +29,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsTransit
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.ShoppingBasket
@@ -79,6 +81,10 @@ import com.example.ui.theme.FuelAmber
 import com.example.ui.theme.FuelAmberSoft
 import com.example.ui.theme.GrocerySage
 import com.example.ui.theme.GrocerySageSoft
+import com.example.ui.theme.MiscSlate
+import com.example.ui.theme.MiscSlateSoft
+import com.example.ui.theme.RxViolet
+import com.example.ui.theme.RxVioletSoft
 import com.example.ui.theme.TransitBlue
 import com.example.ui.theme.TransitBlueSoft
 import com.example.ui.theme.monoAmountStyle
@@ -500,6 +506,12 @@ private fun BatchReceiptCard(
                                 val (chipLabel, chipBg, chipFg) = when (receiptType) {
                                     ReceiptType.GAS -> Triple("Gas • Ready", FuelAmberSoft, FuelAmber)
                                     ReceiptType.TRANSIT -> Triple("Transit • Ready", TransitBlueSoft, TransitBlue)
+                                    ReceiptType.PRESCRIPTION -> Triple("Rx • Ready", RxVioletSoft, RxViolet)
+                                    ReceiptType.MISC -> Triple(
+                                        "${receipt.customCategory.ifBlank { "Misc" }} • Ready",
+                                        MiscSlateSoft,
+                                        MiscSlate
+                                    )
                                     else -> Triple("Grocery • Ready", GrocerySageSoft, GrocerySage)
                                 }
                                 StatusChip(chipLabel, chipBg, chipFg)
@@ -581,12 +593,16 @@ private fun BatchReceiptCard(
                                         when (receipt.parsedType) {
                                             ReceiptType.GAS -> Icons.Rounded.LocalGasStation
                                             ReceiptType.TRANSIT -> Icons.Rounded.DirectionsTransit
+                                            ReceiptType.PRESCRIPTION -> Icons.Rounded.Medication
+                                            ReceiptType.MISC -> Icons.Rounded.Category
                                             ReceiptType.GROCERY -> Icons.Rounded.ShoppingBasket
                                         },
                                         contentDescription = null,
                                         tint = when (receipt.parsedType) {
                                             ReceiptType.GAS -> FuelAmber
                                             ReceiptType.TRANSIT -> TransitBlue
+                                            ReceiptType.PRESCRIPTION -> RxViolet
+                                            ReceiptType.MISC -> MiscSlate
                                             ReceiptType.GROCERY -> GrocerySage
                                         },
                                         modifier = Modifier.size(15.dp)
@@ -611,6 +627,7 @@ private fun BatchReceiptCard(
                                     if (receipt.odometer > 0.0) add("${formatDistance(receipt.odometer, receipt.parsedDistanceUnit)} odo")
                                     if (receipt.distanceTraveled > 0.0) add("${formatDistance(receipt.distanceTraveled, receipt.parsedDistanceUnit)} trip")
                                 } else {
+                                    if (receipt.parsedType == ReceiptType.MISC && receipt.customCategory.isNotBlank()) add(receipt.customCategory)
                                     if (receipt.lineItems.isNotEmpty()) add("${receipt.lineItems.size} items")
                                     if (receipt.buyerInitials.isNotBlank()) add(receipt.buyerInitials)
                                     if (receipt.cardLast4.isNotBlank()) add("••${receipt.cardLast4}")

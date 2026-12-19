@@ -77,7 +77,9 @@ enum class ReceiptFilter(val label: String) {
     ALL("All"),
     GAS("Gas"),
     GROCERY("Grocery"),
-    TRANSIT("Transit")
+    TRANSIT("Transit"),
+    PRESCRIPTION("Prescriptions"),
+    MISC("Misc")
 }
 
 enum class GasSortMode(val label: String) {
@@ -103,6 +105,21 @@ enum class TransitSortMode(val label: String) {
     DATE("Date"),
     OPERATOR("Provider"),
     REGION("Region"),
+    BUYER("Person")
+}
+
+enum class PrescriptionSortMode(val label: String) {
+    YEAR("Tax Year"),
+    DATE("Date"),
+    PHARMACY("Pharmacy"),
+    BUYER("Person")
+}
+
+enum class MiscSortMode(val label: String) {
+    DATE("Date"),
+    CATEGORY("Category"),
+    YEAR("Year"),
+    MERCHANT("Merchant"),
     BUYER("Person")
 }
 
@@ -297,6 +314,15 @@ class SnapLedgerViewModel(
     private val _transitSortMode = MutableStateFlow(TransitSortMode.DATE)
     val transitSortMode: StateFlow<TransitSortMode> = _transitSortMode.asStateFlow()
 
+    private val _prescriptionSortMode = MutableStateFlow(PrescriptionSortMode.YEAR)
+    val prescriptionSortMode: StateFlow<PrescriptionSortMode> = _prescriptionSortMode.asStateFlow()
+
+    private val _miscSortMode = MutableStateFlow(MiscSortMode.DATE)
+    val miscSortMode: StateFlow<MiscSortMode> = _miscSortMode.asStateFlow()
+
+    private val _selectedMiscCategory = MutableStateFlow<String?>(null)
+    val selectedMiscCategory: StateFlow<String?> = _selectedMiscCategory.asStateFlow()
+
     private val _scanState = MutableStateFlow<ScanState>(ScanState.Idle)
     val scanState: StateFlow<ScanState> = _scanState.asStateFlow()
 
@@ -332,6 +358,18 @@ class SnapLedgerViewModel(
 
     fun selectTransitSortMode(mode: TransitSortMode) {
         _transitSortMode.value = mode
+    }
+
+    fun selectPrescriptionSortMode(mode: PrescriptionSortMode) {
+        _prescriptionSortMode.value = mode
+    }
+
+    fun selectMiscSortMode(mode: MiscSortMode) {
+        _miscSortMode.value = mode
+    }
+
+    fun selectMiscCategory(category: String?) {
+        _selectedMiscCategory.value = category?.takeIf { it.isNotBlank() }
     }
 
     fun selectPersonalGroup(groupId: String?) {
@@ -604,20 +642,30 @@ class SnapLedgerViewModel(
     fun saveDefaultTargets(
         gasTargets: List<String>,
         groceryTargets: List<String>,
-        transitTargets: List<String> = emptyList()
+        transitTargets: List<String> = emptyList(),
+        prescriptionTargets: List<String> = emptyList(),
+        miscTargets: List<String> = emptyList()
     ) {
         val repo = repository
         if (isPreviewMode || repo == null) {
             previewPrefs.value = previewPrefs.value.copy(
                 defaultGasTargets = gasTargets,
                 defaultGroceryTargets = groceryTargets,
-                defaultTransitTargets = transitTargets
+                defaultTransitTargets = transitTargets,
+                defaultPrescriptionTargets = prescriptionTargets,
+                defaultMiscTargets = miscTargets
             )
             _messages.tryEmit("Default scan destinations saved (preview)")
             return
         }
         viewModelScope.launch {
-            val res = repo.saveUserPreferences(gasTargets, groceryTargets, transitTargets)
+            val res = repo.saveUserPreferences(
+                defaultGasTargets = gasTargets,
+                defaultGroceryTargets = groceryTargets,
+                defaultTransitTargets = transitTargets,
+                defaultPrescriptionTargets = prescriptionTargets,
+                defaultMiscTargets = miscTargets
+            )
             res.onSuccess {
                 _messages.tryEmit("Default scan destinations saved")
             }.onFailure { err ->
@@ -1271,7 +1319,10 @@ class SnapLedgerViewModel(
         gasSort: GasSortMode,
         grocerySort: GrocerySortMode,
         groupFilterId: String? = null,
-        transitSort: TransitSortMode = TransitSortMode.DATE
+        transitSort: TransitSortMode = TransitSortMode.DATE,
+        prescriptionSort: PrescriptionSortMode = PrescriptionSortMode.YEAR,
+        miscSort: MiscSortMode = MiscSortMode.DATE,
+        miscCategoryFilter: String? = null
     ): List<Receipt> {
         val q = query.trim().lowercase()
         val filtered = all.filter { r ->
@@ -1281,11 +1332,17 @@ class SnapLedgerViewModel(
                 ReceiptFilter.GAS -> r.parsedType == ReceiptType.GAS
                 ReceiptFilter.GROCERY -> r.parsedType == ReceiptType.GROCERY
                 ReceiptFilter.TRANSIT -> r.parsedType == ReceiptType.TRANSIT
+                ReceiptFilter.PRESCRIPTION -> r.parsedType == ReceiptType.PRESCRIPTION
+                ReceiptFilter.MISC -> r.parsedType == ReceiptType.MISC
             }
+            val miscCatOk = filter != ReceiptFilter.MISC ||
+                miscCategoryFilter.isNullOrBlank() ||
+                r.customCategory.trim().equals(miscCategoryFilter.trim(), ignoreCase = true)
             val queryOk = q.isEmpty() ||
                 r.merchantName.lowercase().contains(q) ||
                 r.purchaseDate.contains(q) ||
                 r.notes.lowercase().contains(q) ||
+                r.customCategory.lowercase().contains(q) ||
                 r.fuelGrade.lowercase().contains(q) ||
                 r.region.lowercase().contains(q) ||
                 r.provinceState.lowercase().contains(q) ||
@@ -1296,7 +1353,7 @@ class SnapLedgerViewModel(
                 r.cardLast4.contains(q) ||
                 r.season.label.lowercase().contains(q) ||
                 r.lineItems.any { it.name.lowercase().contains(q) }
-            groupOk && typeOk && queryOk
+            groupOk && typeOk && miscCatOk && queryOk
         }
 
         return when (filter) {
@@ -1351,6 +1408,33 @@ class SnapLedgerViewModel(
                     compareBy<Receipt> { it.region.ifBlank { "zzz" }.lowercase() }.thenByDescending { it.purchaseDate }
                 )
                 TransitSortMode.BUYER -> filtered.sortedWith(
+                    compareBy<Receipt> { it.buyerInitials.ifBlank { "zzz" }.lowercase() }.thenByDescending { it.purchaseDate }
+                )
+            }
+            ReceiptFilter.PRESCRIPTION -> when (prescriptionSort) {
+                PrescriptionSortMode.YEAR -> filtered.sortedWith(
+                    compareByDescending<Receipt> { it.yearString }.thenByDescending { it.purchaseDate }
+                )
+                PrescriptionSortMode.DATE -> filtered.sortedByDescending { it.purchaseDate }
+                PrescriptionSortMode.PHARMACY -> filtered.sortedWith(
+                    compareBy<Receipt> { it.merchantName.lowercase() }.thenByDescending { it.purchaseDate }
+                )
+                PrescriptionSortMode.BUYER -> filtered.sortedWith(
+                    compareBy<Receipt> { it.buyerInitials.ifBlank { "zzz" }.lowercase() }.thenByDescending { it.purchaseDate }
+                )
+            }
+            ReceiptFilter.MISC -> when (miscSort) {
+                MiscSortMode.DATE -> filtered.sortedByDescending { it.purchaseDate }
+                MiscSortMode.CATEGORY -> filtered.sortedWith(
+                    compareBy<Receipt> { it.customCategory.ifBlank { "zzz" }.lowercase() }.thenByDescending { it.purchaseDate }
+                )
+                MiscSortMode.YEAR -> filtered.sortedWith(
+                    compareByDescending<Receipt> { it.yearString }.thenByDescending { it.purchaseDate }
+                )
+                MiscSortMode.MERCHANT -> filtered.sortedWith(
+                    compareBy<Receipt> { it.merchantName.lowercase() }.thenByDescending { it.purchaseDate }
+                )
+                MiscSortMode.BUYER -> filtered.sortedWith(
                     compareBy<Receipt> { it.buyerInitials.ifBlank { "zzz" }.lowercase() }.thenByDescending { it.purchaseDate }
                 )
             }

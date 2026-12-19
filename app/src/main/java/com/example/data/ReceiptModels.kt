@@ -20,7 +20,9 @@ const val KM_PER_MILE = 1.609344
 enum class ReceiptType(val wireValue: String, val displayLabel: String) {
     GAS("GAS", "Gas"),
     GROCERY("GROCERY", "Grocery"),
-    TRANSIT("TRANSIT", "Transit");
+    TRANSIT("TRANSIT", "Transit"),
+    PRESCRIPTION("PRESCRIPTION", "Prescriptions"),
+    MISC("MISC", "Misc");
 
     companion object {
         fun fromWire(raw: String?): ReceiptType =
@@ -268,6 +270,8 @@ data class UserPreferences(
     val defaultGasTargets: List<String> = emptyList(),
     val defaultGroceryTargets: List<String> = emptyList(),
     val defaultTransitTargets: List<String> = emptyList(),
+    val defaultPrescriptionTargets: List<String> = emptyList(),
+    val defaultMiscTargets: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -281,6 +285,8 @@ data class UserPreferences(
             ReceiptType.GAS -> defaultGasTargets
             ReceiptType.GROCERY -> defaultGroceryTargets
             ReceiptType.TRANSIT -> defaultTransitTargets
+            ReceiptType.PRESCRIPTION -> defaultPrescriptionTargets
+            ReceiptType.MISC -> defaultMiscTargets
         }
         val cleaned = raw.mapNotNull { token ->
             when {
@@ -378,6 +384,7 @@ data class Receipt(
     val distanceTraveled: Double = 0.0,
     val hasImage: Boolean = false,
     val groupIds: List<String> = emptyList(),
+    val customCategory: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -485,6 +492,7 @@ data class Receipt(
             "distanceTraveled" to if (parsedType == ReceiptType.GAS) distanceTraveled.coerceIn(0.0, 50000.0).roundCurrency(1) else 0.0,
             "hasImage" to hasImage,
             "groupIds" to groupIds.filter { it.isNotBlank() }.distinct().take(20),
+            "customCategory" to if (parsedType == ReceiptType.MISC) customCategory.trim().take(60) else "",
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -528,6 +536,7 @@ data class Receipt(
             "distanceTraveled" to if (parsedType == ReceiptType.GAS) distanceTraveled.coerceIn(0.0, 50000.0).roundCurrency(1) else 0.0,
             "hasImage" to hasImage,
             "groupIds" to groupIds.filter { it.isNotBlank() }.distinct().take(20),
+            "customCategory" to if (parsedType == ReceiptType.MISC) customCategory.trim().take(60) else "",
             "updatedAt" to FieldValue.serverTimestamp()
         )
     }

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Save
@@ -61,6 +63,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -131,6 +134,10 @@ import com.example.ui.theme.FuelAmber
 import com.example.ui.theme.FuelAmberSoft
 import com.example.ui.theme.GrocerySage
 import com.example.ui.theme.GrocerySageSoft
+import com.example.ui.theme.MiscSlate
+import com.example.ui.theme.MiscSlateSoft
+import com.example.ui.theme.RxViolet
+import com.example.ui.theme.RxVioletSoft
 import com.example.ui.theme.TransitBlue
 import com.example.ui.theme.TransitBlueSoft
 import com.example.ui.theme.monoAmountStyle
@@ -251,6 +258,19 @@ fun ReceiptEditorScreen(
     var region by remember(initialReceipt) { mutableStateOf(initialReceipt.region) }
     var provinceState by remember(initialReceipt) { mutableStateOf(initialReceipt.provinceState) }
     var country by remember(initialReceipt) { mutableStateOf(initialReceipt.country) }
+    var customCategory by remember(initialReceipt) { mutableStateOf(initialReceipt.customCategory) }
+    val existingMiscCategories = remember(allReceipts, initialReceipt.customCategory) {
+        buildList {
+            allReceipts
+                .filter { it.parsedType == ReceiptType.MISC && it.customCategory.isNotBlank() }
+                .forEach { add(it.customCategory.trim()) }
+            if (initialReceipt.customCategory.isNotBlank()) {
+                add(initialReceipt.customCategory.trim())
+            }
+        }
+            .distinctBy { it.lowercase() }
+            .sortedBy { it.lowercase() }
+    }
     var notes by remember(initialReceipt) { mutableStateOf(initialReceipt.notes) }
 
     // Gas fields
@@ -328,6 +348,7 @@ fun ReceiptEditorScreen(
             region = region.trim(),
             provinceState = provinceState.trim(),
             country = country.trim(),
+            customCategory = if (receiptType == ReceiptType.MISC) customCategory.trim().take(60) else "",
             notes = notes.trim(),
             fuelUnit = fuelUnit.wireValue,
             distanceUnit = distanceUnit.wireValue,
@@ -356,6 +377,7 @@ fun ReceiptEditorScreen(
                 totalText.isNotBlank() ||
                 subtotalText.isNotBlank() ||
                 taxText.isNotBlank() ||
+                customCategory.isNotBlank() ||
                 notes.isNotBlank() ||
                 lineItems.isNotEmpty() ||
                 odometerText.isNotBlank() ||
@@ -396,6 +418,7 @@ fun ReceiptEditorScreen(
                 current.region != initialReceipt.region.trim() ||
                 current.provinceState != initialReceipt.provinceState.trim() ||
                 current.country != initialReceipt.country.trim() ||
+                current.customCategory != (if (initType == ReceiptType.MISC) initialReceipt.customCategory.trim() else "") ||
                 current.notes != initialReceipt.notes.trim() ||
                 current.fuelUnit != initFuelUnit.wireValue ||
                 current.distanceUnit != initDistUnit.wireValue ||
@@ -581,10 +604,21 @@ fun ReceiptEditorScreen(
                     }
                 )
 
-                // Category Toggle
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    ReceiptType.entries.forEachIndexed { index, type ->
-                        SegmentedButton(
+                // Category Selector (wrapping FlowRow so all 5 categories stay legible)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ReceiptType.entries.forEach { type ->
+                        val (icon, activeBg, activeFg) = when (type) {
+                            ReceiptType.GAS -> Triple(Icons.Rounded.LocalGasStation, FuelAmberSoft, FuelAmber)
+                            ReceiptType.GROCERY -> Triple(Icons.Rounded.ShoppingBasket, GrocerySageSoft, GrocerySage)
+                            ReceiptType.TRANSIT -> Triple(Icons.Rounded.DirectionsTransit, TransitBlueSoft, TransitBlue)
+                            ReceiptType.PRESCRIPTION -> Triple(Icons.Rounded.Medication, RxVioletSoft, RxViolet)
+                            ReceiptType.MISC -> Triple(Icons.Rounded.Category, MiscSlateSoft, MiscSlate)
+                        }
+                        FilterChip(
                             selected = receiptType == type,
                             onClick = {
                                 receiptType = type
@@ -592,41 +626,98 @@ fun ReceiptEditorScreen(
                                     selectedDestinations = defaultTargetsProvider(type)
                                 }
                             },
-                            shape = SegmentedButtonDefaults.itemShape(index, ReceiptType.entries.size),
-                            icon = {
+                            leadingIcon = {
                                 Icon(
-                                    imageVector = when (type) {
-                                        ReceiptType.GAS -> Icons.Rounded.LocalGasStation
-                                        ReceiptType.GROCERY -> Icons.Rounded.ShoppingBasket
-                                        ReceiptType.TRANSIT -> Icons.Rounded.DirectionsTransit
-                                    },
+                                    imageVector = icon,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
                             },
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = when (type) {
-                                    ReceiptType.GAS -> FuelAmberSoft
-                                    ReceiptType.GROCERY -> GrocerySageSoft
-                                    ReceiptType.TRANSIT -> TransitBlueSoft
-                                },
-                                activeContentColor = when (type) {
-                                    ReceiptType.GAS -> FuelAmber
-                                    ReceiptType.GROCERY -> GrocerySage
-                                    ReceiptType.TRANSIT -> TransitBlue
-                                }
+                            label = { Text(type.displayLabel, maxLines = 1) },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = activeBg,
+                                selectedLabelColor = activeFg,
+                                selectedLeadingIconColor = activeFg
                             ),
                             modifier = Modifier.testTag("type_segment_${type.wireValue.lowercase()}")
+                        )
+                    }
+                }
+
+                // Miscellaneous Custom Category Card (manual entry or pick from existing categories)
+                if (receiptType == ReceiptType.MISC) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = when (type) {
-                                    ReceiptType.GAS -> "Gas"
-                                    ReceiptType.GROCERY -> "Grocery"
-                                    ReceiptType.TRANSIT -> "Transit"
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Category,
+                                    contentDescription = null,
+                                    tint = MiscSlate,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Miscellaneous Category",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MiscSlate
+                                )
+                            }
+                            OutlinedTextField(
+                                value = customCategory,
+                                onValueChange = { customCategory = it.take(60) },
+                                label = { Text("Enter New or Select Category") },
+                                placeholder = { Text("e.g. Dining, Hardware, Pets, Travel") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("editor_custom_category_input")
                             )
+                            if (existingMiscCategories.isNotEmpty()) {
+                                Text(
+                                    text = "Existing Categories",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    existingMiscCategories.forEach { cat ->
+                                        val isSelected = customCategory.trim().equals(cat, ignoreCase = true)
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = {
+                                                customCategory = if (isSelected) "" else cat
+                                            },
+                                            label = { Text(cat) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MiscSlateSoft,
+                                                selectedLabelColor = MiscSlate
+                                            ),
+                                            modifier = Modifier.testTag("editor_misc_cat_${cat.lowercase().replace(" ", "_")}")
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "Type a category above and save — it will appear here as a quick-pick chip next time.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -878,6 +969,8 @@ fun ReceiptEditorScreen(
                                         ReceiptType.GAS -> "Fuel Station Name *"
                                         ReceiptType.GROCERY -> "Store Name *"
                                         ReceiptType.TRANSIT -> "Transit Provider *"
+                                        ReceiptType.PRESCRIPTION -> "Pharmacy / Clinic Name *"
+                                        ReceiptType.MISC -> "Merchant / Payee Name *"
                                     }
                                 )
                             },
@@ -887,6 +980,8 @@ fun ReceiptEditorScreen(
                                         ReceiptType.GAS -> "Petro-Canada, Shell…"
                                         ReceiptType.GROCERY -> "Superstore, Costco…"
                                         ReceiptType.TRANSIT -> "TransLink, BC Ferries, Yellow Cab…"
+                                        ReceiptType.PRESCRIPTION -> "Shoppers Drug Mart, London Drugs, Rexall…"
+                                        ReceiptType.MISC -> "Home Depot, Cactus Club, Vet Clinic…"
                                     }
                                 )
                             },
@@ -1499,10 +1594,37 @@ fun ReceiptEditorScreen(
                     }
                 }
 
-                // Grocery / Transit Line Items Section
-                if (receiptType == ReceiptType.GROCERY || receiptType == ReceiptType.TRANSIT || lineItems.isNotEmpty()) {
-                    val itemsTint = if (receiptType == ReceiptType.TRANSIT) TransitBlue else GrocerySage
-                    val itemsIcon = if (receiptType == ReceiptType.TRANSIT) Icons.Rounded.DirectionsTransit else Icons.Rounded.ShoppingBasket
+                // Grocery / Transit / Prescription / Misc Line Items Section
+                if (
+                    receiptType == ReceiptType.GROCERY ||
+                    receiptType == ReceiptType.TRANSIT ||
+                    receiptType == ReceiptType.PRESCRIPTION ||
+                    receiptType == ReceiptType.MISC ||
+                    lineItems.isNotEmpty()
+                ) {
+                    val itemsTint = when (receiptType) {
+                        ReceiptType.TRANSIT -> TransitBlue
+                        ReceiptType.PRESCRIPTION -> RxViolet
+                        ReceiptType.MISC -> MiscSlate
+                        else -> GrocerySage
+                    }
+                    val itemsIcon = when (receiptType) {
+                        ReceiptType.TRANSIT -> Icons.Rounded.DirectionsTransit
+                        ReceiptType.PRESCRIPTION -> Icons.Rounded.Medication
+                        ReceiptType.MISC -> Icons.Rounded.Category
+                        else -> Icons.Rounded.ShoppingBasket
+                    }
+                    val sectionTitle = when (receiptType) {
+                        ReceiptType.TRANSIT -> "Fares & Tickets (${lineItems.size})"
+                        ReceiptType.PRESCRIPTION -> "Medications & Rx Items (${lineItems.size})"
+                        else -> "Line Items (${lineItems.size})"
+                    }
+                    val emptyHint = when (receiptType) {
+                        ReceiptType.TRANSIT -> "Optional: break down Compass loads, ferry passenger/vehicle fares, or taxi charges."
+                        ReceiptType.PRESCRIPTION -> "Optional: break down Rx numbers, DINs, medications, or dispensing fees for tax claims."
+                        ReceiptType.MISC -> "Optional: break down individual items or services on this receipt."
+                        else -> "No line items yet. Add items manually or scan a grocery receipt photo."
+                    }
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -1524,7 +1646,7 @@ fun ReceiptEditorScreen(
                                 ) {
                                     Icon(itemsIcon, contentDescription = null, tint = itemsTint, modifier = Modifier.size(20.dp))
                                     Text(
-                                        text = if (receiptType == ReceiptType.TRANSIT) "Fares & Tickets (${lineItems.size})" else "Line Items (${lineItems.size})",
+                                        text = sectionTitle,
                                         style = MaterialTheme.typography.titleSmall,
                                         color = itemsTint
                                     )
@@ -1544,11 +1666,7 @@ fun ReceiptEditorScreen(
 
                             if (lineItems.isEmpty()) {
                                 Text(
-                                    text = if (receiptType == ReceiptType.TRANSIT) {
-                                        "Optional: break down Compass loads, ferry passenger/vehicle fares, or taxi charges."
-                                    } else {
-                                        "No line items yet. Add items manually or scan a grocery receipt photo."
-                                    },
+                                    text = emptyHint,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1648,13 +1766,22 @@ fun ReceiptEditorScreen(
                             onValueChange = { notes = it.take(500) },
                             label = {
                                 Text(
-                                    if (receiptType == ReceiptType.TRANSIT) "Notes (route, zone, sailing, pickup/drop-off)"
-                                    else "Notes (optional)"
+                                    when (receiptType) {
+                                        ReceiptType.TRANSIT -> "Notes (route, zone, sailing, pickup/drop-off)"
+                                        ReceiptType.PRESCRIPTION -> "Notes (Rx #, patient name, tax year)"
+                                        else -> "Notes (optional)"
+                                    }
                                 )
                             },
-                            placeholder = if (receiptType == ReceiptType.TRANSIT) {
-                                { Text("e.g. Tsawwassen–Swartz Bay, Zone 2 SkyTrain, YVR taxi") }
-                            } else null,
+                            placeholder = when (receiptType) {
+                                ReceiptType.TRANSIT -> {
+                                    { Text("e.g. Tsawwassen–Swartz Bay, Zone 2 SkyTrain, YVR taxi") }
+                                }
+                                ReceiptType.PRESCRIPTION -> {
+                                    { Text("e.g. Rx #482910 • Patient: Alex • Tax deductible") }
+                                }
+                                else -> null
+                            },
                             minLines = 2,
                             maxLines = 4,
                             shape = RoundedCornerShape(14.dp),
@@ -1688,7 +1815,7 @@ fun ReceiptEditorScreen(
                         onClick = {
                             val candidate = buildCurrentReceipt()
                             when {
-                                candidate.merchantName.isBlank() -> validationError = "Please enter a store, fuel station, or transit provider name."
+                                candidate.merchantName.isBlank() -> validationError = "Please enter a store, pharmacy, station, or merchant name."
                                 candidate.total <= 0.0 -> validationError = "Please enter a receipt total greater than $0.00."
                                 else -> {
                                     validationError = null

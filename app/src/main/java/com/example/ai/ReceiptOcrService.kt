@@ -64,15 +64,18 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 )
 
 private const val RECEIPT_EXTRACTION_PROMPT = """
-You are an expert OCR receipt analyzer specializing in GAS (fuel station), GROCERY, and TRANSIT (public transit, ferry, taxi) receipts from Canada, USA, and worldwide.
+You are an expert OCR receipt analyzer specializing in GAS (fuel station), GROCERY, TRANSIT (public transit, ferry, taxi), PRESCRIPTION (pharmacy Rx / medical prescriptions for taxes), and MISC (all other purchases) receipts from Canada, USA, and worldwide.
 Carefully read every visible character on the receipt and extract structured fields.
 
 Rules:
 - Classify receiptType as:
   - "GAS" if it is a fuel/gas station purchase (gasoline, diesel, E85, liters, gallons, PPG, $/L, pump).
   - "TRANSIT" if it is public transit or passenger transportation including TransLink, Compass Card, SkyTrain, SeaBus, West Coast Express, bus fare/pass, BC Ferries, ferry ticket/vehicle reservation, taxi/cab (Yellow Cab, Black Top, MacLure's, etc.), ride-hail (Uber, Lyft), streetcar, subway, or commuter rail.
-  - "GROCERY" otherwise (supermarket, food, retail groceries).
-- Extract merchantName (store/station/transit brand name, concise and clean, e.g. "Real Canadian Superstore", "Petro-Canada", "TransLink", "BC Ferries", "Yellow Cab").
+  - "PRESCRIPTION" if it is a pharmacy prescription / Rx receipt showing Rx number, DIN, dispensing fee, medication/drug name, pharmacist/prescriber, or prescription co-pay (e.g., Shoppers Drug Mart Rx, London Drugs Pharmacy Rx, Rexall Rx, Pharmasave Rx, CVS/Walgreens Pharmacy Rx). Note: general drugstore snacks/cosmetics without prescription details belong in GROCERY or MISC.
+  - "GROCERY" if it is a supermarket, grocery store, or food/household market purchase.
+  - "MISC" if it does not clearly fit GAS, GROCERY, TRANSIT, or PRESCRIPTION (e.g., hardware stores, restaurants/dining, clothing, electronics, pet care, home repair, automotive parts, gifts).
+- If receiptType is "MISC", set customCategory to a concise 1-2 word category label (e.g. "Hardware", "Dining", "Clothing", "Electronics", "Pet Care", "Home Repair", "Gifts", "Auto Parts"); otherwise set customCategory to "".
+- Extract merchantName (store/station/pharmacy/transit brand name, concise and clean, e.g. "Real Canadian Superstore", "Petro-Canada", "TransLink", "BC Ferries", "Shoppers Drug Mart").
 - Extract merchantAddress concisely if visible, else "".
 - Extract location fields from the address or header if visible:
   - region: city or metro area (e.g. "Toronto", "Vancouver", "Austin"), else "".
@@ -91,7 +94,7 @@ Rules:
   - odometer: cumulative lifetime vehicle dashboard odometer reading (usually 5-7 digits, e.g. 94210.5, or explicitly labeled "ODO"/"Odometer"), up to 0.1 decimal place. NEVER put a trip meter or handwritten distance since last fill-up in odometer. Return 0.0 if no total odometer reading is shown.
   - distanceTraveled: trip meter reading or manual distance traveled since last fill-up (usually 2-4 digits, e.g. "485.2", "520 km", "312.4 mi", often handwritten near the top or margin of a gas receipt or labeled "Trip"/"Dist"/"Trip A"), up to 0.1 decimal place. If only a single fill-up/trip distance is written without an ODO label, put it in distanceTraveled and leave odometer as 0.0. Never copy the same number into both odometer and distanceTraveled.
 - For GROCERY receipts: extract each purchased line item into lineItems with name (clean readable product name), quantity (numeric, default 1.0), unitPrice, lineTotal, and itemCategory (one of: Produce, Dairy, Meat & Deli, Bakery, Pantry, Beverages, Frozen, Snacks, Household, Other). Skip discount/subtotal/tax lines unless item-specific.
-- For TRANSIT receipts: set fuelVolume, pricePerUnit, odometer, and distanceTraveled to 0.0; extract fare/ticket/route lines into lineItems if clearly itemized (category "Other"), and summarize route, zone, ferry sailing, or pickup/drop-off briefly in notes if visible.
+- For TRANSIT, PRESCRIPTION, and MISC receipts: set fuelVolume, pricePerUnit, odometer, and distanceTraveled to 0.0; extract itemized medications/fares/items into lineItems if clearly itemized (category "Other"). For PRESCRIPTION receipts, summarize Rx #, medication name, or patient name briefly in notes if visible; for TRANSIT receipts summarize route, zone, or ferry sailing in notes.
 - Include any helpful brief note in notes, max 1 sentence.
 - Never fabricate items or prices not present on the receipt.
 """
@@ -110,7 +113,8 @@ class ReceiptOcrService {
 
     private val receiptSchema = Schema.obj(
         properties = mapOf(
-            "receiptType" to Schema.enumeration(listOf("GAS", "GROCERY", "TRANSIT"), "GAS, GROCERY, or TRANSIT"),
+            "receiptType" to Schema.enumeration(listOf("GAS", "GROCERY", "TRANSIT", "PRESCRIPTION", "MISC"), "GAS, GROCERY, TRANSIT, PRESCRIPTION, or MISC"),
+            "customCategory" to Schema.string("Short 1-2 word category label when receiptType is MISC (e.g. Hardware, Dining, Clothing), else empty string"),
             "merchantName" to Schema.string("Store or gas station name"),
             "merchantAddress" to Schema.string("Optional store/station address"),
             "region" to Schema.string("City or region from receipt header/address"),
@@ -220,9 +224,14 @@ class ReceiptOcrService {
             when (type) {
                 ReceiptType.GAS -> "Gas Station"
                 ReceiptType.TRANSIT -> "Transit Fare"
+                ReceiptType.PRESCRIPTION -> "Pharmacy"
+                ReceiptType.MISC -> "Merchant"
                 ReceiptType.GROCERY -> "Grocery Store"
             }
         }.take(120)
+        val customCategory = if (type == ReceiptType.MISC) {
+            json.optString("customCategory", "").trim().take(60)
+        } else ""
 
         val date = sanitizeIsoDate(json.optString("purchaseDate", todayIsoDate()))
         val tax = json.optDouble("tax", 0.0).let { if (it.isNaN() || it < 0) 0.0 else it }.roundCurrency(2)
@@ -303,7 +312,8 @@ class ReceiptOcrService {
             region = json.optString("region", "").trim().take(80),
             provinceState = json.optString("provinceState", "").trim().take(60),
             country = json.optString("country", "").trim().take(60),
-            distanceTraveled = if (type == ReceiptType.GAS) distanceTraveled else 0.0
+            distanceTraveled = if (type == ReceiptType.GAS) distanceTraveled else 0.0,
+            customCategory = customCategory
         )
     }
 

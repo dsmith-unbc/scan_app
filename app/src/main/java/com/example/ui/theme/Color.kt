@@ -25,6 +25,14 @@ val TransitBlueSoft = Color(0xFFDBEAFE)
 val TransitBlueDark = Color(0xFF1E40AF)
 val TransitBlueDarkSurface = Color(0xFF112240)
 
+val RxViolet = Color(0xFF7C3AED)
+val RxVioletSoft = Color(0xFFEDE9FE)
+val RxVioletDark = Color(0xFF5B21B6)
+
+val MiscSlate = Color(0xFF475569)
+val MiscSlateSoft = Color(0xFFE2E8F0)
+val MiscSlateDark = Color(0xFF334155)
+
 // Light Surface System
 val WarmPaper = Color(0xFFF6F4EE)
 val PaperWhite = Color(0xFFFFFFFF)

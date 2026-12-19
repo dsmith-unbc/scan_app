@@ -7,7 +7,8 @@
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
         "merchantName": { "type": "string", "description": "Store or fuel station name." },
-        "receiptType": { "type": "string", "enum": ["GAS", "GROCERY", "TRANSIT"] },
+        "receiptType": { "type": "string", "enum": ["GAS", "GROCERY", "TRANSIT", "PRESCRIPTION", "MISC"] },
+        "customCategory": { "type": "string", "description": "Optional user-defined category label for MISC receipts." },
         "purchaseDate": { "type": "string", "format": "date" },
         "subtotal": { "type": "number" },
         "tax": { "type": "number" },
@@ -197,6 +198,8 @@
         "defaultGasTargets": { "type": "array", "description": "Destination tokens ('SHARED', 'PERSONAL', or 'GROUP:<id>') pre-selected for Gas receipts." },
         "defaultGroceryTargets": { "type": "array", "description": "Destination tokens ('SHARED', 'PERSONAL', or 'GROUP:<id>') pre-selected for Grocery receipts." },
         "defaultTransitTargets": { "type": "array", "description": "Optional destination tokens ('SHARED', 'PERSONAL', or 'GROUP:<id>') pre-selected for Transit receipts." },
+        "defaultPrescriptionTargets": { "type": "array", "description": "Optional destination tokens ('SHARED', 'PERSONAL', or 'GROUP:<id>') pre-selected for Prescription receipts." },
+        "defaultMiscTargets": { "type": "array", "description": "Optional destination tokens ('SHARED', 'PERSONAL', or 'GROUP:<id>') pre-selected for Miscellaneous receipts." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

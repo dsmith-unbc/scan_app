@@ -10,6 +10,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingBasket
 import androidx.compose.material.icons.rounded.Sort
@@ -49,6 +53,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -91,6 +96,8 @@ import com.example.ui.components.vaultGroupColor
 import com.example.ui.GasSortMode
 import com.example.ui.GrocerySortMode
 import com.example.ui.LedgerUiState
+import com.example.ui.MiscSortMode
+import com.example.ui.PrescriptionSortMode
 import com.example.ui.ReceiptFilter
 import com.example.ui.TransitSortMode
 import com.example.ui.theme.EmeraldBright
@@ -100,10 +107,15 @@ import com.example.ui.theme.FuelAmber
 import com.example.ui.theme.FuelAmberSoft
 import com.example.ui.theme.GrocerySage
 import com.example.ui.theme.GrocerySageSoft
+import com.example.ui.theme.MiscSlate
+import com.example.ui.theme.MiscSlateSoft
+import com.example.ui.theme.RxViolet
+import com.example.ui.theme.RxVioletSoft
 import com.example.ui.theme.TransitBlue
 import com.example.ui.theme.TransitBlueSoft
 import com.example.ui.theme.monoAmountStyle
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LedgerScreen(
     uiState: LedgerUiState,
@@ -113,11 +125,17 @@ fun LedgerScreen(
     gasSortMode: GasSortMode,
     grocerySortMode: GrocerySortMode,
     transitSortMode: TransitSortMode = TransitSortMode.DATE,
+    prescriptionSortMode: PrescriptionSortMode = PrescriptionSortMode.YEAR,
+    miscSortMode: MiscSortMode = MiscSortMode.DATE,
+    selectedMiscCategory: String? = null,
     onSearchChange: (String) -> Unit,
     onFilterChange: (ReceiptFilter) -> Unit,
     onGasSortChange: (GasSortMode) -> Unit,
     onGrocerySortChange: (GrocerySortMode) -> Unit,
     onTransitSortChange: (TransitSortMode) -> Unit = {},
+    onPrescriptionSortChange: (PrescriptionSortMode) -> Unit = {},
+    onMiscSortChange: (MiscSortMode) -> Unit = {},
+    onSelectMiscCategory: (String?) -> Unit = {},
     onOpenScan: () -> Unit,
     onManualAdd: () -> Unit,
     onOpenReceipt: (Receipt) -> Unit,
@@ -131,7 +149,18 @@ fun LedgerScreen(
     vaultGroups: List<VaultGroup> = emptyList(),
     selectedGroupId: String? = null,
     onSelectGroupId: (String?) -> Unit = {},
-    filterAndSort: (List<Receipt>, ReceiptFilter, String, GasSortMode, GrocerySortMode, String?, TransitSortMode) -> List<Receipt>,
+    filterAndSort: (
+        List<Receipt>,
+        ReceiptFilter,
+        String,
+        GasSortMode,
+        GrocerySortMode,
+        String?,
+        TransitSortMode,
+        PrescriptionSortMode,
+        MiscSortMode,
+        String?
+    ) -> List<Receipt>,
     modifier: Modifier = Modifier
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -172,16 +201,72 @@ fun LedgerScreen(
             is LedgerUiState.Success -> {
                 val allReceipts = uiState.receipts
                 val activeGroupFilter = if (activeHousehold == null) selectedGroupId else null
-                val filtered = remember(allReceipts, selectedFilter, searchQuery, gasSortMode, grocerySortMode, transitSortMode, activeGroupFilter) {
-                    filterAndSort(allReceipts, selectedFilter, searchQuery, gasSortMode, grocerySortMode, activeGroupFilter, transitSortMode)
+                val miscCategoryCounts = remember(allReceipts, activeGroupFilter) {
+                    allReceipts
+                        .filter { r ->
+                            (activeGroupFilter.isNullOrBlank() || activeGroupFilter in r.groupIds) &&
+                                r.parsedType == ReceiptType.MISC &&
+                                r.customCategory.isNotBlank()
+                        }
+                        .groupBy { it.customCategory.trim().lowercase() }
+                        .values
+                        .map { group -> group.first().customCategory.trim() to group.size }
+                        .sortedBy { it.first.lowercase() }
+                }
+                val effectiveMiscCategoryFilter = selectedMiscCategory?.takeIf { sel ->
+                    miscCategoryCounts.any { it.first.equals(sel, ignoreCase = true) }
+                }
+                val filtered = remember(
+                    allReceipts,
+                    selectedFilter,
+                    searchQuery,
+                    gasSortMode,
+                    grocerySortMode,
+                    transitSortMode,
+                    prescriptionSortMode,
+                    miscSortMode,
+                    effectiveMiscCategoryFilter,
+                    activeGroupFilter
+                ) {
+                    filterAndSort(
+                        allReceipts,
+                        selectedFilter,
+                        searchQuery,
+                        gasSortMode,
+                        grocerySortMode,
+                        activeGroupFilter,
+                        transitSortMode,
+                        prescriptionSortMode,
+                        miscSortMode,
+                        effectiveMiscCategoryFilter
+                    )
                 }
                 val totalSpend = remember(allReceipts) { allReceipts.sumOf { it.total } }
                 val gasSpend = remember(allReceipts) { allReceipts.filter { it.parsedType == ReceiptType.GAS }.sumOf { it.total } }
                 val grocerySpend = remember(allReceipts) { allReceipts.filter { it.parsedType == ReceiptType.GROCERY }.sumOf { it.total } }
                 val transitSpend = remember(allReceipts) { allReceipts.filter { it.parsedType == ReceiptType.TRANSIT }.sumOf { it.total } }
+                val rxSpend = remember(allReceipts) { allReceipts.filter { it.parsedType == ReceiptType.PRESCRIPTION }.sumOf { it.total } }
+                val miscSpend = remember(allReceipts) { allReceipts.filter { it.parsedType == ReceiptType.MISC }.sumOf { it.total } }
 
-                // Compute optional group label for Gas/Grocery/Transit sorting modes
-                val groupedSections: List<Pair<String, List<Receipt>>>? = remember(filtered, selectedFilter, gasSortMode, grocerySortMode, transitSortMode) {
+                val rxYearTotals = remember(filtered, selectedFilter) {
+                    if (selectedFilter != ReceiptFilter.PRESCRIPTION) emptyList()
+                    else filtered
+                        .groupBy { it.yearString.ifBlank { "Unknown" } }
+                        .entries
+                        .sortedByDescending { it.key }
+                        .map { (year, list) -> Triple(year, list.sumOf { it.total }, list.size) }
+                }
+
+                // Compute optional group label for Gas/Grocery/Transit/Prescription/Misc sorting modes
+                val groupedSections: List<Pair<String, List<Receipt>>>? = remember(
+                    filtered,
+                    selectedFilter,
+                    gasSortMode,
+                    grocerySortMode,
+                    transitSortMode,
+                    prescriptionSortMode,
+                    miscSortMode
+                ) {
                     when {
                         selectedFilter == ReceiptFilter.GAS && gasSortMode in listOf(GasSortMode.REGION, GasSortMode.PROVINCE_STATE, GasSortMode.COUNTRY) -> {
                             filtered.groupBy { r ->
@@ -212,6 +297,27 @@ fun LedgerScreen(
                                     TransitSortMode.OPERATOR -> r.merchantName.ifBlank { "Unknown Provider" }
                                     TransitSortMode.REGION -> r.region.ifBlank { "No Region Set" }
                                     TransitSortMode.BUYER -> if (r.buyerInitials.isNotBlank()) "${r.buyerInitials}${if (r.buyerName.isNotBlank()) " — ${r.buyerName}" else ""}" else "Unassigned"
+                                    else -> ""
+                                }
+                            }.entries.toList().map { it.key to it.value }
+                        }
+                        selectedFilter == ReceiptFilter.PRESCRIPTION && prescriptionSortMode != PrescriptionSortMode.DATE -> {
+                            filtered.groupBy { r ->
+                                when (prescriptionSortMode) {
+                                    PrescriptionSortMode.YEAR -> "Tax Year ${r.yearString.ifBlank { "Unknown" }}"
+                                    PrescriptionSortMode.PHARMACY -> r.merchantName.ifBlank { "Unknown Pharmacy" }
+                                    PrescriptionSortMode.BUYER -> if (r.buyerInitials.isNotBlank()) "${r.buyerInitials}${if (r.buyerName.isNotBlank()) " — ${r.buyerName}" else ""}" else "Unassigned"
+                                    else -> ""
+                                }
+                            }.entries.toList().map { it.key to it.value }
+                        }
+                        selectedFilter == ReceiptFilter.MISC && miscSortMode != MiscSortMode.DATE -> {
+                            filtered.groupBy { r ->
+                                when (miscSortMode) {
+                                    MiscSortMode.CATEGORY -> r.customCategory.trim().ifBlank { "Uncategorized" }
+                                    MiscSortMode.YEAR -> r.yearString.ifBlank { "Unknown Year" }
+                                    MiscSortMode.MERCHANT -> r.merchantName.ifBlank { "Unknown Merchant" }
+                                    MiscSortMode.BUYER -> if (r.buyerInitials.isNotBlank()) "${r.buyerInitials}${if (r.buyerName.isNotBlank()) " — ${r.buyerName}" else ""}" else "Unassigned"
                                     else -> ""
                                 }
                             }.entries.toList().map { it.key to it.value }
@@ -346,7 +452,7 @@ fun LedgerScreen(
                     }
 
                     // Summary Card
-                    item(key = "summary") { SpendSummaryCard(totalSpend, gasSpend, grocerySpend, transitSpend, allReceipts.size) }
+                    item(key = "summary") { SpendSummaryCard(totalSpend, gasSpend, grocerySpend, transitSpend, rxSpend, miscSpend, allReceipts.size) }
 
                     // Search, Category Filter & Dynamic Sort Bar
                     if (allReceipts.isNotEmpty() || searchQuery.isNotBlank()) {
@@ -355,7 +461,7 @@ fun LedgerScreen(
                                 OutlinedTextField(
                                     value = searchQuery,
                                     onValueChange = onSearchChange,
-                                    placeholder = { Text("Search store, car, region, person, or item…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    placeholder = { Text("Search store, pharmacy, category, car, or item…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                                     trailingIcon = {
                                         if (searchQuery.isNotEmpty()) {
@@ -390,6 +496,8 @@ fun LedgerScreen(
                                                     ReceiptFilter.GAS -> { { Icon(Icons.Rounded.LocalGasStation, contentDescription = null, modifier = Modifier.size(16.dp)) } }
                                                     ReceiptFilter.GROCERY -> { { Icon(Icons.Rounded.ShoppingBasket, contentDescription = null, modifier = Modifier.size(16.dp)) } }
                                                     ReceiptFilter.TRANSIT -> { { Icon(Icons.Rounded.DirectionsTransit, contentDescription = null, modifier = Modifier.size(16.dp)) } }
+                                                    ReceiptFilter.PRESCRIPTION -> { { Icon(Icons.Rounded.Medication, contentDescription = null, modifier = Modifier.size(16.dp)) } }
+                                                    ReceiptFilter.MISC -> { { Icon(Icons.Rounded.Category, contentDescription = null, modifier = Modifier.size(16.dp)) } }
                                                     ReceiptFilter.ALL -> null
                                                 },
                                                 shape = RoundedCornerShape(12.dp),
@@ -503,6 +611,141 @@ fun LedgerScreen(
                                             )
                                         }
                                     }
+                                } else if (selectedFilter == ReceiptFilter.PRESCRIPTION) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.Sort, contentDescription = null, tint = RxViolet, modifier = Modifier.size(18.dp))
+                                        PrescriptionSortMode.entries.forEach { mode ->
+                                            FilterChip(
+                                                selected = prescriptionSortMode == mode,
+                                                onClick = { onPrescriptionSortChange(mode) },
+                                                label = { Text(mode.label) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = RxVioletSoft,
+                                                    selectedLabelColor = RxViolet
+                                                )
+                                            )
+                                        }
+                                    }
+                                } else if (selectedFilter == ReceiptFilter.MISC) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Rounded.Sort, contentDescription = null, tint = MiscSlate, modifier = Modifier.size(18.dp))
+                                            MiscSortMode.entries.forEach { mode ->
+                                                FilterChip(
+                                                    selected = miscSortMode == mode,
+                                                    onClick = { onMiscSortChange(mode) },
+                                                    label = { Text(mode.label) },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = MiscSlateSoft,
+                                                        selectedLabelColor = MiscSlate
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        if (miscCategoryCounts.isNotEmpty()) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(Icons.Rounded.Category, contentDescription = null, tint = MiscSlate, modifier = Modifier.size(16.dp))
+                                                FilterChip(
+                                                    selected = effectiveMiscCategoryFilter == null,
+                                                    onClick = { onSelectMiscCategory(null) },
+                                                    label = { Text("All Categories") },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = MiscSlateSoft,
+                                                        selectedLabelColor = MiscSlate
+                                                    ),
+                                                    modifier = Modifier.testTag("misc_cat_filter_all")
+                                                )
+                                                miscCategoryCounts.forEach { (catName, count) ->
+                                                    val selected = effectiveMiscCategoryFilter?.equals(catName, ignoreCase = true) == true
+                                                    FilterChip(
+                                                        selected = selected,
+                                                        onClick = { onSelectMiscCategory(if (selected) null else catName) },
+                                                        label = { Text("$catName ($count)") },
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        colors = FilterChipDefaults.filterChipColors(
+                                                            selectedContainerColor = MiscSlateSoft,
+                                                            selectedLabelColor = MiscSlate
+                                                        ),
+                                                        modifier = Modifier.testTag("misc_cat_filter_${catName.lowercase().replace(" ", "_")}")
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Prescriptions Annual Tax Summary Card when viewing Prescriptions tab
+                    if (selectedFilter == ReceiptFilter.PRESCRIPTION && rxYearTotals.isNotEmpty()) {
+                        item(key = "rx_tax_summary") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 1.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("rx_tax_summary_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Medication, contentDescription = null, tint = RxViolet, modifier = Modifier.size(18.dp))
+                                            Text("Prescriptions Tax Totals by Year", style = MaterialTheme.typography.titleSmall, color = RxViolet)
+                                        }
+                                        Text(
+                                            text = "${filtered.size} Rx",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    rxYearTotals.forEachIndexed { idx, (year, total, count) ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Tax Year $year ($count ${if (count == 1) "receipt" else "receipts"})",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = formatCurrency(total),
+                                                style = monoAmountStyle(14.5f, FontWeight.Bold),
+                                                color = RxViolet
+                                            )
+                                        }
+                                        if (idx < rxYearTotals.lastIndex) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -563,17 +806,22 @@ fun LedgerScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SpendSummaryCard(
     totalSpend: Double,
     gasSpend: Double,
     grocerySpend: Double,
     transitSpend: Double,
+    rxSpend: Double,
+    miscSpend: Double,
     receiptCount: Int
 ) {
     val gasFraction = if (totalSpend > 0.0) (gasSpend / totalSpend).toFloat().coerceIn(0f, 1f) else 0f
     val groceryFraction = if (totalSpend > 0.0) (grocerySpend / totalSpend).toFloat().coerceIn(0f, 1f) else 0f
     val transitFraction = if (totalSpend > 0.0) (transitSpend / totalSpend).toFloat().coerceIn(0f, 1f) else 0f
+    val rxFraction = if (totalSpend > 0.0) (rxSpend / totalSpend).toFloat().coerceIn(0f, 1f) else 0f
+    val miscFraction = if (totalSpend > 0.0) (miscSpend / totalSpend).toFloat().coerceIn(0f, 1f) else 0f
 
     Box(
         modifier = Modifier
@@ -582,7 +830,7 @@ private fun SpendSummaryCard(
             .background(Brush.linearGradient(listOf(EmeraldPine, EmeraldPineDeep)))
             .padding(20.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                 Column {
                     Text("TOTAL TRACKED SPEND", style = MaterialTheme.typography.labelSmall, color = EmeraldBright.copy(alpha = 0.85f))
@@ -598,35 +846,34 @@ private fun SpendSummaryCard(
                     if (gasFraction > 0f) Box(modifier = Modifier.weight(gasFraction).fillMaxHeight().background(FuelAmber))
                     if (groceryFraction > 0f) Box(modifier = Modifier.weight(groceryFraction).fillMaxHeight().background(EmeraldBright))
                     if (transitFraction > 0f) Box(modifier = Modifier.weight(transitFraction).fillMaxHeight().background(TransitBlue))
+                    if (rxFraction > 0f) Box(modifier = Modifier.weight(rxFraction).fillMaxHeight().background(RxViolet))
+                    if (miscFraction > 0f) Box(modifier = Modifier.weight(miscFraction).fillMaxHeight().background(MiscSlateSoft))
                 }
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(FuelAmber))
-                        Text("Gas", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.78f), maxLines = 1)
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(formatCurrency(gasSpend), style = monoAmountStyle(14.5f, FontWeight.SemiBold), color = Color.White, maxLines = 1)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(EmeraldBright))
-                        Text("Groceries", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.78f), maxLines = 1)
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(formatCurrency(grocerySpend), style = monoAmountStyle(14.5f, FontWeight.SemiBold), color = Color.White, maxLines = 1)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(TransitBlue))
-                        Text("Transit", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.78f), maxLines = 1)
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(formatCurrency(transitSpend), style = monoAmountStyle(14.5f, FontWeight.SemiBold), color = Color.White, maxLines = 1)
-                }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SpendLegendStat(dotColor = FuelAmber, label = "Gas", amount = gasSpend)
+                SpendLegendStat(dotColor = EmeraldBright, label = "Groceries", amount = grocerySpend)
+                SpendLegendStat(dotColor = TransitBlue, label = "Transit", amount = transitSpend)
+                SpendLegendStat(dotColor = RxViolet, label = "Rx", amount = rxSpend)
+                SpendLegendStat(dotColor = MiscSlateSoft, label = "Misc", amount = miscSpend)
             }
         }
+    }
+}
+
+@Composable
+private fun SpendLegendStat(dotColor: Color, label: String, amount: Double) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+            Text(label, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.78f), maxLines = 1)
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(formatCurrency(amount), style = monoAmountStyle(14f, FontWeight.SemiBold), color = Color.White, maxLines = 1)
     }
 }
 
@@ -634,20 +881,28 @@ private fun SpendSummaryCard(
 private fun ReceiptCardRow(receipt: Receipt, onClick: () -> Unit) {
     val isGas = receipt.parsedType == ReceiptType.GAS
     val isTransit = receipt.parsedType == ReceiptType.TRANSIT
+    val isRx = receipt.parsedType == ReceiptType.PRESCRIPTION
+    val isMisc = receipt.parsedType == ReceiptType.MISC
     val badgeBg = when (receipt.parsedType) {
         ReceiptType.GAS -> FuelAmberSoft
         ReceiptType.GROCERY -> GrocerySageSoft
         ReceiptType.TRANSIT -> TransitBlueSoft
+        ReceiptType.PRESCRIPTION -> RxVioletSoft
+        ReceiptType.MISC -> MiscSlateSoft
     }
     val badgeTint = when (receipt.parsedType) {
         ReceiptType.GAS -> FuelAmber
         ReceiptType.GROCERY -> GrocerySage
         ReceiptType.TRANSIT -> TransitBlue
+        ReceiptType.PRESCRIPTION -> RxViolet
+        ReceiptType.MISC -> MiscSlate
     }
     val icon = when (receipt.parsedType) {
         ReceiptType.GAS -> Icons.Rounded.LocalGasStation
         ReceiptType.GROCERY -> Icons.Rounded.ShoppingBasket
         ReceiptType.TRANSIT -> Icons.Rounded.DirectionsTransit
+        ReceiptType.PRESCRIPTION -> Icons.Rounded.Medication
+        ReceiptType.MISC -> Icons.Rounded.Category
     }
 
     Surface(
@@ -716,9 +971,11 @@ private fun ReceiptCardRow(receipt: Receipt, onClick: () -> Unit) {
 
                 val subTag = buildList {
                     if (isGas && receipt.vehicleName.isNotBlank()) add(receipt.vehicleName)
-                    if (isTransit && receipt.notes.isNotBlank()) add(receipt.notes.lineSequence().first().take(48))
+                    if (isMisc && receipt.customCategory.isNotBlank()) add(receipt.customCategory.trim())
+                    if (isRx && receipt.yearString.isNotBlank()) add("Tax ${receipt.yearString}")
+                    if ((isTransit || isRx || isMisc) && receipt.notes.isNotBlank()) add(receipt.notes.lineSequence().first().take(48))
                     if (receipt.locationSummary.isNotBlank()) add(receipt.locationSummary)
-                    if (!isGas) add(receipt.season.label)
+                    if (!isGas && !isRx) add(receipt.season.label)
                 }.joinToString(" • ")
                 if (subTag.isNotBlank()) {
                     Text(subTag, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -729,6 +986,14 @@ private fun ReceiptCardRow(receipt: Receipt, onClick: () -> Unit) {
                 Text(formatCurrency(receipt.total), style = monoAmountStyle(15.5f, FontWeight.Bold))
                 if (isGas && receipt.effectivePricePerUnit > 0.0) {
                     Text(formatFuelPrice(receipt.effectivePricePerUnit, receipt.parsedFuelUnit), style = MaterialTheme.typography.labelSmall, color = badgeTint)
+                } else if (isMisc && receipt.customCategory.isNotBlank()) {
+                    Text(
+                        text = receipt.customCategory.trim(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeTint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 } else {
                     Text(receipt.parsedType.displayLabel, style = MaterialTheme.typography.labelSmall, color = badgeTint)
                 }

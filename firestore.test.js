@@ -478,6 +478,58 @@ test("Personal vaultGroups, settings preferences, and receipt groupIds enforce o
     )
   );
 
+  // PRESCRIPTION and MISC receipts with customCategory succeed; oversized customCategory fails
+  await assertSucceeds(
+    aliceBase.collection("receipts").doc("r_rx").set(
+      validGasReceiptPayload({
+        merchantName: "Shoppers Drug Mart",
+        receiptType: "PRESCRIPTION",
+        gallons: 0,
+        pricePerGallon: 0,
+        fuelVolume: 0,
+        pricePerUnit: 0,
+        odometer: 0,
+        distanceTraveled: 0,
+        fuelGrade: "",
+        vehicleId: "",
+        vehicleName: "",
+        customCategory: "",
+      })
+    )
+  );
+  await assertSucceeds(
+    aliceBase.collection("receipts").doc("r_misc").set(
+      validGasReceiptPayload({
+        merchantName: "Home Depot",
+        receiptType: "MISC",
+        customCategory: "Home Repair",
+        gallons: 0,
+        pricePerGallon: 0,
+        fuelVolume: 0,
+        pricePerUnit: 0,
+        odometer: 0,
+        distanceTraveled: 0,
+        fuelGrade: "",
+        vehicleId: "",
+        vehicleName: "",
+      })
+    )
+  );
+  await assertSucceeds(
+    aliceBase.collection("receipts").doc("r_misc").update({
+      customCategory: "Hardware",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    aliceBase.collection("receipts").doc("r_bad_custom_cat").set(
+      validGasReceiptPayload({
+        receiptType: "MISC",
+        customCategory: "X".repeat(61),
+      })
+    )
+  );
+
   // Preferences CRUD; listing denied
   await assertFails(aliceBase.collection("settings").get());
   await assertSucceeds(
@@ -486,6 +538,8 @@ test("Personal vaultGroups, settings preferences, and receipt groupIds enforce o
       defaultGasTargets: ["SHARED", "GROUP:grp_work"],
       defaultGroceryTargets: ["SHARED"],
       defaultTransitTargets: ["PERSONAL", "GROUP:grp_work"],
+      defaultPrescriptionTargets: ["PERSONAL"],
+      defaultMiscTargets: ["PERSONAL"],
       createdAt: now,
       updatedAt: now,
     })
@@ -495,6 +549,8 @@ test("Personal vaultGroups, settings preferences, and receipt groupIds enforce o
     aliceBase.collection("settings").doc("preferences").update({
       defaultGasTargets: ["PERSONAL"],
       defaultTransitTargets: ["SHARED"],
+      defaultPrescriptionTargets: ["PERSONAL", "GROUP:grp_work"],
+      defaultMiscTargets: ["SHARED"],
       updatedAt: new Date(Date.now() - 200),
     })
   );

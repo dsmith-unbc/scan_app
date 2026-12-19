@@ -24,8 +24,11 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses & ensure platform-tools
+        run: |
+          SDK_MANAGER=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n1)
+          yes | "$SDK_MANAGER" --licenses > /dev/null || true
+          "$SDK_MANAGER" "platform-tools" "platforms;android-37" || "$SDK_MANAGER" "platform-tools"
 
       - name: Restore debug keystore
         run: tr -d '\n\r ' < debug.keystore.base64 | base64 -d > debug.keystore

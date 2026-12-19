@@ -21,12 +21,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsTransit
 import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.ShoppingBasket
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -53,9 +55,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.Household
+import com.example.data.ReceiptType
 import com.example.data.TARGET_GROUP_PREFIX
 import com.example.data.TARGET_PERSONAL
 import com.example.data.UserPreferences
@@ -65,6 +69,8 @@ import com.example.data.groupTargetToken
 import com.example.data.householdTargetToken
 import com.example.ui.theme.FuelAmber
 import com.example.ui.theme.GrocerySage
+import com.example.ui.theme.MiscSlate
+import com.example.ui.theme.RxViolet
 import com.example.ui.theme.TransitBlue
 
 fun vaultGroupColor(colorKey: String): Color = when (colorKey.uppercase()) {
@@ -84,7 +90,13 @@ fun VaultGroupsAndDefaultsSection(
     preferences: UserPreferences,
     onSaveGroup: (VaultGroup) -> Unit,
     onDeleteGroup: (String) -> Unit,
-    onSaveDefaults: (gasTargets: List<String>, groceryTargets: List<String>, transitTargets: List<String>) -> Unit
+    onSaveDefaults: (
+        gasTargets: List<String>,
+        groceryTargets: List<String>,
+        transitTargets: List<String>,
+        prescriptionTargets: List<String>,
+        miscTargets: List<String>
+    ) -> Unit
 ) {
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var groupPendingDelete by remember { mutableStateOf<VaultGroup?>(null) }
@@ -95,7 +107,7 @@ fun VaultGroupsAndDefaultsSection(
 
     val gasSelected = remember(preferences, validHouseholdIds, fallbackHouseholdId, validGroupIds) {
         preferences.targetsForType(
-            com.example.data.ReceiptType.GAS,
+            ReceiptType.GAS,
             validHouseholdIds,
             fallbackHouseholdId,
             validGroupIds
@@ -103,7 +115,7 @@ fun VaultGroupsAndDefaultsSection(
     }
     val grocerySelected = remember(preferences, validHouseholdIds, fallbackHouseholdId, validGroupIds) {
         preferences.targetsForType(
-            com.example.data.ReceiptType.GROCERY,
+            ReceiptType.GROCERY,
             validHouseholdIds,
             fallbackHouseholdId,
             validGroupIds
@@ -111,7 +123,23 @@ fun VaultGroupsAndDefaultsSection(
     }
     val transitSelected = remember(preferences, validHouseholdIds, fallbackHouseholdId, validGroupIds) {
         preferences.targetsForType(
-            com.example.data.ReceiptType.TRANSIT,
+            ReceiptType.TRANSIT,
+            validHouseholdIds,
+            fallbackHouseholdId,
+            validGroupIds
+        )
+    }
+    val prescriptionSelected = remember(preferences, validHouseholdIds, fallbackHouseholdId, validGroupIds) {
+        preferences.targetsForType(
+            ReceiptType.PRESCRIPTION,
+            validHouseholdIds,
+            fallbackHouseholdId,
+            validGroupIds
+        )
+    }
+    val miscSelected = remember(preferences, validHouseholdIds, fallbackHouseholdId, validGroupIds) {
+        preferences.targetsForType(
+            ReceiptType.MISC,
             validHouseholdIds,
             fallbackHouseholdId,
             validGroupIds
@@ -257,229 +285,121 @@ fun VaultGroupsAndDefaultsSection(
                 Text("Default Scan Destinations", style = MaterialTheme.typography.titleMedium)
             }
             Text(
-                text = "Automatically pre-select where newly scanned or batch-imported gas, grocery, and transit receipts save. Pick one or multiple destinations — changes save immediately.",
+                text = "Automatically pre-select where newly scanned or batch-imported gas, grocery, transit, prescription, and miscellaneous receipts save. Pick one or multiple destinations — changes save immediately.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // Default Gas
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(Icons.Rounded.LocalGasStation, contentDescription = null, tint = FuelAmber, modifier = Modifier.size(18.dp))
-                Text("Default for Gas Receipts", style = MaterialTheme.typography.labelLarge, color = FuelAmber)
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                households.forEach { hh ->
-                    val token = householdTargetToken(hh.id)
-                    FilterChip(
-                        selected = token in gasSelected,
-                        onClick = {
-                            onSaveDefaults(
-                                toggleToken(gasSelected, token),
-                                grocerySelected.toList(),
-                                transitSelected.toList()
-                            )
-                        },
-                        leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(hh.name.ifBlank { "Shared" }) },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.testTag("default_gas_hh_${hh.id}_chip")
+            DefaultTargetGroupRow(
+                title = "Default for Gas Receipts",
+                tagPrefix = "gas",
+                icon = Icons.Rounded.LocalGasStation,
+                tint = FuelAmber,
+                selectedTokens = gasSelected,
+                households = households,
+                vaultGroups = vaultGroups,
+                onToggleToken = { token ->
+                    onSaveDefaults(
+                        toggleToken(gasSelected, token),
+                        grocerySelected.toList(),
+                        transitSelected.toList(),
+                        prescriptionSelected.toList(),
+                        miscSelected.toList()
                     )
                 }
-                FilterChip(
-                    selected = TARGET_PERSONAL in gasSelected,
-                    onClick = {
-                        onSaveDefaults(
-                            toggleToken(gasSelected, TARGET_PERSONAL),
-                            grocerySelected.toList(),
-                            transitSelected.toList()
-                        )
-                    },
-                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("Personal Vault") },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.testTag("default_gas_personal_chip")
-                )
-                vaultGroups.forEach { group ->
-                    val token = groupTargetToken(group.id)
-                    FilterChip(
-                        selected = token in gasSelected,
-                        onClick = {
-                            onSaveDefaults(
-                                toggleToken(gasSelected, token),
-                                grocerySelected.toList(),
-                                transitSelected.toList()
-                            )
-                        },
-                        leadingIcon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(vaultGroupColor(group.colorKey))
-                            )
-                        },
-                        label = { Text(group.name) },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = vaultGroupColor(group.colorKey).copy(alpha = 0.16f)
-                        )
-                    )
-                }
-            }
+            )
 
             HorizontalDivider()
 
-            // Default Grocery
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(Icons.Rounded.ShoppingBasket, contentDescription = null, tint = GrocerySage, modifier = Modifier.size(18.dp))
-                Text("Default for Grocery Receipts", style = MaterialTheme.typography.labelLarge, color = GrocerySage)
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                households.forEach { hh ->
-                    val token = householdTargetToken(hh.id)
-                    FilterChip(
-                        selected = token in grocerySelected,
-                        onClick = {
-                            onSaveDefaults(
-                                gasSelected.toList(),
-                                toggleToken(grocerySelected, token),
-                                transitSelected.toList()
-                            )
-                        },
-                        leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(hh.name.ifBlank { "Shared" }) },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.testTag("default_grocery_hh_${hh.id}_chip")
+            DefaultTargetGroupRow(
+                title = "Default for Grocery Receipts",
+                tagPrefix = "grocery",
+                icon = Icons.Rounded.ShoppingBasket,
+                tint = GrocerySage,
+                selectedTokens = grocerySelected,
+                households = households,
+                vaultGroups = vaultGroups,
+                onToggleToken = { token ->
+                    onSaveDefaults(
+                        gasSelected.toList(),
+                        toggleToken(grocerySelected, token),
+                        transitSelected.toList(),
+                        prescriptionSelected.toList(),
+                        miscSelected.toList()
                     )
                 }
-                FilterChip(
-                    selected = TARGET_PERSONAL in grocerySelected,
-                    onClick = {
-                        onSaveDefaults(
-                            gasSelected.toList(),
-                            toggleToken(grocerySelected, TARGET_PERSONAL),
-                            transitSelected.toList()
-                        )
-                    },
-                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("Personal Vault") },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.testTag("default_grocery_personal_chip")
-                )
-                vaultGroups.forEach { group ->
-                    val token = groupTargetToken(group.id)
-                    FilterChip(
-                        selected = token in grocerySelected,
-                        onClick = {
-                            onSaveDefaults(
-                                gasSelected.toList(),
-                                toggleToken(grocerySelected, token),
-                                transitSelected.toList()
-                            )
-                        },
-                        leadingIcon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(vaultGroupColor(group.colorKey))
-                            )
-                        },
-                        label = { Text(group.name) },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = vaultGroupColor(group.colorKey).copy(alpha = 0.16f)
-                        )
-                    )
-                }
-            }
+            )
 
             HorizontalDivider()
 
-            // Default Transit
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(Icons.Rounded.DirectionsTransit, contentDescription = null, tint = TransitBlue, modifier = Modifier.size(18.dp))
-                Text("Default for Transit Receipts", style = MaterialTheme.typography.labelLarge, color = TransitBlue)
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                households.forEach { hh ->
-                    val token = householdTargetToken(hh.id)
-                    FilterChip(
-                        selected = token in transitSelected,
-                        onClick = {
-                            onSaveDefaults(
-                                gasSelected.toList(),
-                                grocerySelected.toList(),
-                                toggleToken(transitSelected, token)
-                            )
-                        },
-                        leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(hh.name.ifBlank { "Shared" }) },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.testTag("default_transit_hh_${hh.id}_chip")
+            DefaultTargetGroupRow(
+                title = "Default for Transit Receipts",
+                tagPrefix = "transit",
+                icon = Icons.Rounded.DirectionsTransit,
+                tint = TransitBlue,
+                selectedTokens = transitSelected,
+                households = households,
+                vaultGroups = vaultGroups,
+                onToggleToken = { token ->
+                    onSaveDefaults(
+                        gasSelected.toList(),
+                        grocerySelected.toList(),
+                        toggleToken(transitSelected, token),
+                        prescriptionSelected.toList(),
+                        miscSelected.toList()
                     )
                 }
-                FilterChip(
-                    selected = TARGET_PERSONAL in transitSelected,
-                    onClick = {
-                        onSaveDefaults(
-                            gasSelected.toList(),
-                            grocerySelected.toList(),
-                            toggleToken(transitSelected, TARGET_PERSONAL)
-                        )
-                    },
-                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("Personal Vault") },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.testTag("default_transit_personal_chip")
-                )
-                vaultGroups.forEach { group ->
-                    val token = groupTargetToken(group.id)
-                    FilterChip(
-                        selected = token in transitSelected,
-                        onClick = {
-                            onSaveDefaults(
-                                gasSelected.toList(),
-                                grocerySelected.toList(),
-                                toggleToken(transitSelected, token)
-                            )
-                        },
-                        leadingIcon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(vaultGroupColor(group.colorKey))
-                            )
-                        },
-                        label = { Text(group.name) },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = vaultGroupColor(group.colorKey).copy(alpha = 0.16f)
-                        )
-                    )
-                }
-            }
+            )
 
-            if (gasSelected.isEmpty() && grocerySelected.isEmpty() && transitSelected.isEmpty()) {
+            HorizontalDivider()
+
+            DefaultTargetGroupRow(
+                title = "Default for Prescriptions",
+                tagPrefix = "prescription",
+                icon = Icons.Rounded.Medication,
+                tint = RxViolet,
+                selectedTokens = prescriptionSelected,
+                households = households,
+                vaultGroups = vaultGroups,
+                onToggleToken = { token ->
+                    onSaveDefaults(
+                        gasSelected.toList(),
+                        grocerySelected.toList(),
+                        transitSelected.toList(),
+                        toggleToken(prescriptionSelected, token),
+                        miscSelected.toList()
+                    )
+                }
+            )
+
+            HorizontalDivider()
+
+            DefaultTargetGroupRow(
+                title = "Default for Miscellaneous",
+                tagPrefix = "misc",
+                icon = Icons.Rounded.Category,
+                tint = MiscSlate,
+                selectedTokens = miscSelected,
+                households = households,
+                vaultGroups = vaultGroups,
+                onToggleToken = { token ->
+                    onSaveDefaults(
+                        gasSelected.toList(),
+                        grocerySelected.toList(),
+                        transitSelected.toList(),
+                        prescriptionSelected.toList(),
+                        toggleToken(miscSelected, token)
+                    )
+                }
+            )
+
+            if (
+                gasSelected.isEmpty() &&
+                grocerySelected.isEmpty() &&
+                transitSelected.isEmpty() &&
+                prescriptionSelected.isEmpty() &&
+                miscSelected.isEmpty()
+            ) {
                 Text(
                     text = "Tip: Leave empty to follow whichever vault you are currently viewing.",
                     style = MaterialTheme.typography.bodySmall,
@@ -519,6 +439,71 @@ fun VaultGroupsAndDefaultsSection(
                 TextButton(onClick = { groupPendingDelete = null }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DefaultTargetGroupRow(
+    title: String,
+    tagPrefix: String,
+    icon: ImageVector,
+    tint: Color,
+    selectedTokens: Set<String>,
+    households: List<Household>,
+    vaultGroups: List<VaultGroup>,
+    onToggleToken: (String) -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        Text(title, style = MaterialTheme.typography.labelLarge, color = tint)
+    }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        households.forEach { hh ->
+            val token = householdTargetToken(hh.id)
+            FilterChip(
+                selected = token in selectedTokens,
+                onClick = { onToggleToken(token) },
+                leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                label = { Text(hh.name.ifBlank { "Shared" }) },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.testTag("default_${tagPrefix}_hh_${hh.id}_chip")
+            )
+        }
+        FilterChip(
+            selected = TARGET_PERSONAL in selectedTokens,
+            onClick = { onToggleToken(TARGET_PERSONAL) },
+            leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
+            label = { Text("Personal Vault") },
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.testTag("default_${tagPrefix}_personal_chip")
+        )
+        vaultGroups.forEach { group ->
+            val token = groupTargetToken(group.id)
+            FilterChip(
+                selected = token in selectedTokens,
+                onClick = { onToggleToken(token) },
+                leadingIcon = {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(vaultGroupColor(group.colorKey))
+                    )
+                },
+                label = { Text(group.name) },
+                shape = RoundedCornerShape(10.dp),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = vaultGroupColor(group.colorKey).copy(alpha = 0.16f)
+                )
+            )
+        }
     }
 }
 
