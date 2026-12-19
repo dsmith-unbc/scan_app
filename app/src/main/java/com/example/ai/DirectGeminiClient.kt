@@ -15,8 +15,28 @@ import java.net.URL
 
 private const val TAG = "DirectGeminiClient"
 private const val GEMINI_API_HOST = "generativelanguage.googleapis.com"
-private const val PRIMARY_DIRECT_MODEL = "gemini-2.5-flash"
-private const val FALLBACK_DIRECT_MODEL = "gemini-2.5-flash-lite"
+private val DEFAULT_DIRECT_MODELS = listOf(
+    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite"
+)
+private val EXCLUDED_DISCOVERY_KEYWORDS = listOf(
+    "embedding",
+    "imagen",
+    "image",
+    "veo",
+    "tts",
+    "audio",
+    "live",
+    "robotics",
+    "computer-use",
+    "deep-research",
+    "nano-banana",
+    "aqa",
+    "learnlm"
+)
 private const val CONNECT_TIMEOUT_MS = 15_000
 private const val READ_TIMEOUT_MS = 35_000
 
@@ -25,6 +45,9 @@ private const val READ_TIMEOUT_MS = 35_000
  * end-user-supplied API key (sent via the `x-goog-api-key` header, never in the URL).
  */
 internal object DirectGeminiClient {
+
+    @Volatile
+    private var lastWorkingModel: String? = null
 
     suspend fun generateReceiptJson(
         apiKey: String,
@@ -36,28 +59,107 @@ internal object DirectGeminiClient {
         require(cleanKey.isNotEmpty()) { "API key is empty." }
 
         val requestBody = buildRequestBody(systemPrompt, userText, bitmap)
-        val models = listOf(PRIMARY_DIRECT_MODEL, FALLBACK_DIRECT_MODEL)
-        var lastError: Exception? = null
+        val initialModels = buildList {
+            lastWorkingModel?.let { add(it) }
+            addAll(DEFAULT_DIRECT_MODELS)
+        }.distinct()
 
-        for ((index, model) in models.withIndex()) {
-            try {
-                return@withContext executeRequest(cleanKey, model, requestBody)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: DirectGeminiApiException) {
-                lastError = e
-                val shouldFallback = index < models.lastIndex && e.isTransient
-                if (!shouldFallback) throw e
-                Log.w(TAG, "Direct Gemini model $model failed with HTTP ${e.statusCode}; trying fallback")
-            } catch (e: IOException) {
-                lastError = e
-                if (index == models.lastIndex) {
-                    throw IOException("Network error contacting Gemini API with your key. Please check your connection.")
+        val attempted = mutableSetOf<String>()
+        var lastError: Exception? = null
+        var sawModelNotFound = false
+
+        suspend fun tryModels(candidates: List<String>): String? {
+            for (model in candidates) {
+                if (!attempted.add(model)) continue
+                try {
+                    val result = executeRequest(cleanKey, model, requestBody)
+                    lastWorkingModel = model
+                    return result
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: DirectGeminiApiException) {
+                    lastError = e
+                    if (model == lastWorkingModel) {
+                        lastWorkingModel = null
+                    }
+                    if (e.isModelUnavailable) {
+                        sawModelNotFound = true
+                        Log.w(TAG, "Direct Gemini model $model unavailable (HTTP ${e.statusCode}); trying next")
+                        continue
+                    }
+                    if (e.isTransient) {
+                        Log.w(TAG, "Direct Gemini model $model failed with HTTP ${e.statusCode}; trying next")
+                        continue
+                    }
+                    throw e
+                } catch (e: IOException) {
+                    lastError = e
+                    Log.w(TAG, "Direct Gemini model $model hit network error; trying next", e)
                 }
-                Log.w(TAG, "Direct Gemini model $model hit network error; trying fallback", e)
+            }
+            return null
+        }
+
+        tryModels(initialModels)?.let { return@withContext it }
+
+        if (sawModelNotFound) {
+            val discovered = discoverCompatibleModels(cleanKey).filterNot { it in attempted }.take(4)
+            if (discovered.isNotEmpty()) {
+                Log.i(TAG, "Trying discovered Gemini models for user key: $discovered")
+                tryModels(discovered)?.let { return@withContext it }
             }
         }
-        throw lastError ?: IllegalStateException("Failed to analyze receipt with your Gemini API key.")
+
+        val finalError = lastError
+        if (finalError is IOException) {
+            throw IOException("Network error contacting Gemini API with your key. Please check your connection.")
+        }
+        throw finalError ?: IllegalStateException("Failed to analyze receipt with your Gemini API key.")
+    }
+
+    private fun discoverCompatibleModels(apiKey: String): List<String> {
+        return try {
+            val url = URL("https://$GEMINI_API_HOST/v1beta/models?pageSize=100")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = CONNECT_TIMEOUT_MS
+                setRequestProperty("x-goog-api-key", apiKey)
+            }
+            try {
+                if (conn.responseCode !in 200..299) return emptyList()
+                val body = conn.inputStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val modelsArray = JSONObject(body).optJSONArray("models") ?: return emptyList()
+                val candidates = mutableListOf<String>()
+                for (i in 0 until modelsArray.length()) {
+                    val obj = modelsArray.optJSONObject(i) ?: continue
+                    val rawName = obj.optString("name", "")
+                    val modelId = rawName.removePrefix("models/").trim()
+                    if (!modelId.startsWith("gemini-", ignoreCase = true)) continue
+                    val lower = modelId.lowercase()
+                    if (EXCLUDED_DISCOVERY_KEYWORDS.any { it in lower }) continue
+                    val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
+                    val supportsGenerate = (0 until methods.length()).any { idx ->
+                        methods.optString(idx) == "generateContent"
+                    }
+                    if (supportsGenerate) {
+                        candidates.add(modelId)
+                    }
+                }
+                candidates.sortedWith(
+                    compareByDescending<String> { "flash" in it.lowercase() && "lite" !in it.lowercase() }
+                        .thenByDescending { "flash" in it.lowercase() }
+                        .thenByDescending { "hydrogen" in it.lowercase() }
+                        .thenByDescending { it }
+                )
+            } finally {
+                conn.disconnect()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to discover available Gemini models", e)
+            emptyList()
+        }
     }
 
     private fun executeRequest(apiKey: String, model: String, payload: String): String {
@@ -83,7 +185,7 @@ internal object DirectGeminiClient {
             val bodyText = responseStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
 
             if (statusCode !in 200..299) {
-                throw mapHttpError(statusCode, bodyText)
+                throw mapHttpError(statusCode, model, bodyText)
             }
             extractCandidateText(bodyText)
         } finally {
@@ -91,7 +193,7 @@ internal object DirectGeminiClient {
         }
     }
 
-    private fun mapHttpError(statusCode: Int, bodyText: String): DirectGeminiApiException {
+    private fun mapHttpError(statusCode: Int, model: String, bodyText: String): DirectGeminiApiException {
         val apiMessage = try {
             JSONObject(bodyText).optJSONObject("error")?.optString("message", "").orEmpty()
         } catch (_: Exception) {
@@ -99,15 +201,17 @@ internal object DirectGeminiClient {
         }
         val isKeyIssue = statusCode == 401 || statusCode == 403 ||
             (statusCode == 400 && apiMessage.contains("api key", ignoreCase = true))
+        val isModelUnavailable = statusCode == 404
         val userMessage = when {
             isKeyIssue -> "Your Gemini API key was rejected. Check or update it in Settings & About."
             statusCode == 429 -> "Your Gemini API key hit its rate limit or quota. Please try again later."
-            statusCode == 404 -> "The selected Gemini model is unavailable for this API key."
+            statusCode == 404 -> "The Gemini model ($model) is unavailable for this API key."
             statusCode in 500..599 -> "Gemini service is temporarily unavailable. Please try again."
-            else -> "Gemini API request failed (HTTP $statusCode). Check your API key in Settings & About."
+            else -> apiMessage.takeIf { it.isNotBlank() }?.let { "Gemini API error ($statusCode): $it" }
+                ?: "Gemini API request failed (HTTP $statusCode). Check your API key in Settings & About."
         }
         val isTransient = statusCode == 429 || statusCode in 500..599
-        return DirectGeminiApiException(statusCode, isTransient, userMessage)
+        return DirectGeminiApiException(statusCode, isTransient, isModelUnavailable, userMessage)
     }
 
     private fun extractCandidateText(bodyText: String): String {
@@ -239,5 +343,6 @@ internal object DirectGeminiClient {
 internal class DirectGeminiApiException(
     val statusCode: Int,
     val isTransient: Boolean,
+    val isModelUnavailable: Boolean,
     message: String
 ) : Exception(message)
