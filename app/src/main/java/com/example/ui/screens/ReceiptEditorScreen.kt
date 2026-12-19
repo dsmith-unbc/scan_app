@@ -75,6 +75,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -141,6 +142,7 @@ import com.example.data.roundCurrency
 import com.example.data.sanitizeCardLast4
 import com.example.data.sanitizeIsoDate
 import com.example.data.sanitizeOptionalIsoDate
+import com.example.data.todayIsoDate
 import com.example.export.ExcelExporter
 import com.example.ui.components.FullScreenReceiptPhotoDialog
 import com.example.ui.components.ReceiptPhotoCard
@@ -1437,7 +1439,7 @@ fun ReceiptEditorScreen(
                                         ReceiptType.GROCERY -> "Superstore, Costco…"
                                         ReceiptType.TRANSIT -> "TransLink, BC Ferries, Yellow Cab…"
                                         ReceiptType.PRESCRIPTION -> if (prescriptionCategory == PrescriptionCategory.EYE_CARE) {
-                                            "FYidoctors, Clearly, LensCrafters, Costco Optical…"
+                                            "Optometrist, LensCrafters, Pearle Vision, Costco Optical…"
                                         } else {
                                             "Shoppers Drug Mart, London Drugs, Rexall…"
                                         }
@@ -1574,7 +1576,7 @@ fun ReceiptEditorScreen(
                                 value = buyerName,
                                 onValueChange = { buyerName = it.take(60) },
                                 label = { Text("Buyer Name") },
-                                placeholder = { Text("Devon Smith") },
+                                placeholder = { Text("Alex Morgan") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(0.55f)
@@ -2154,17 +2156,23 @@ fun ReceiptEditorScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
+                                        val isGroupedUnpriced = item.lineTotal == 0.0 && item.unitPrice == 0.0
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(item.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                             Text(
-                                                text = "${formatPlainDecimal(item.quantity, 2)} × ${formatCurrency(item.unitPrice)} • ${item.itemCategory}",
+                                                text = if (isGroupedUnpriced) {
+                                                    "Qty ${formatPlainDecimal(item.quantity, 2)} • ${item.itemCategory} • Grouped"
+                                                } else {
+                                                    "${formatPlainDecimal(item.quantity, 2)} × ${formatCurrency(item.unitPrice)} • ${item.itemCategory}"
+                                                },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                         Text(
-                                            text = formatCurrency(item.lineTotal),
-                                            style = monoAmountStyle(14f, FontWeight.SemiBold)
+                                            text = if (isGroupedUnpriced) "Incl." else formatCurrency(item.lineTotal),
+                                            style = monoAmountStyle(14f, FontWeight.SemiBold),
+                                            color = if (isGroupedUnpriced) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                                         )
                                         IconButton(onClick = { editingItemIndex = idx; showAddItemDialog = true }) {
                                             Icon(Icons.Rounded.Calculate, contentDescription = "Edit item", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
@@ -2510,9 +2518,46 @@ fun ReceiptEditorScreen(
     // Confirmation dialog before merging extra-photo AI scan into current receipt
     val scannedExtra = pendingExtraScanResult
     if (scannedExtra != null) {
+        val currentTotalNum = totalText.toDoubleOrNull() ?: 0.0
+        val currentCleanDate = sanitizeIsoDate(purchaseDate)
+        val today = todayIsoDate()
+        val canUpgradeCategory = scannedExtra.parsedType != receiptType &&
+            (receiptType == ReceiptType.MISC || (receiptType == ReceiptType.GROCERY && lineItems.isEmpty())) &&
+            (scannedExtra.parsedType == ReceiptType.PRESCRIPTION || scannedExtra.parsedType == ReceiptType.WARRANTY || scannedExtra.parsedType == ReceiptType.TRANSIT)
+        val canUpgradeRxSub = !canUpgradeCategory &&
+            receiptType == ReceiptType.PRESCRIPTION &&
+            scannedExtra.parsedType == ReceiptType.PRESCRIPTION &&
+            prescriptionCategory == PrescriptionCategory.PHARMACY &&
+            scannedExtra.isEyeCare
+        val hasMissingPayment = (paymentMethod.isBlank() && scannedExtra.paymentMethod.isNotBlank()) ||
+            (cardLast4.isBlank() && scannedExtra.cardLast4.isNotBlank())
+        val hasMissingLocation = (merchantAddress.isBlank() && scannedExtra.merchantAddress.isNotBlank()) ||
+            (region.isBlank() && scannedExtra.region.isNotBlank()) ||
+            (provinceState.isBlank() && scannedExtra.provinceState.isNotBlank()) ||
+            (country.isBlank() && scannedExtra.country.isNotBlank())
+        val isGenericMerchant = merchantName.isBlank() ||
+            merchantName.trim().lowercase(Locale.US) in setOf("merchant", "untitled receipt", "grocery store", "pharmacy", "eye care clinic")
+        val hasBetterMerchant = isGenericMerchant && scannedExtra.merchantName.isNotBlank() &&
+            !scannedExtra.merchantName.equals(merchantName.trim(), ignoreCase = true)
+        val hasDifferentDate = scannedExtra.purchaseDate.isNotBlank() &&
+            scannedExtra.purchaseDate != currentCleanDate &&
+            currentCleanDate == today
+        val hasScannedAmounts = scannedExtra.total > 0.0 || scannedExtra.subtotal > 0.0 || scannedExtra.tax > 0.0
+
+        var upgradeCategory by remember(scannedExtra) { mutableStateOf(canUpgradeCategory || canUpgradeRxSub) }
         var appendItems by remember(scannedExtra) { mutableStateOf(scannedExtra.lineItems.isNotEmpty()) }
         var appendNotes by remember(scannedExtra) { mutableStateOf(true) }
-        var addTotals by remember(scannedExtra) { mutableStateOf(false) }
+        var fillMissingDetails by remember(scannedExtra) { mutableStateOf(hasMissingPayment || hasMissingLocation || hasBetterMerchant) }
+        var updateDate by remember(scannedExtra) { mutableStateOf(hasDifferentDate) }
+        // 0 = Keep current, 1 = Replace with scanned, 2 = Add scanned
+        var totalMergeMode by remember(scannedExtra) {
+            mutableIntStateOf(if (currentTotalNum <= 0.0 && hasScannedAmounts) 1 else 0)
+        }
+
+        val scannedCategoryLabel = when {
+            scannedExtra.isEyeCare -> "Prescriptions (Eye Care)"
+            else -> scannedExtra.parsedType.displayLabel
+        }
         val extraNotePreview = remember(scannedExtra) {
             buildList {
                 if (scannedExtra.merchantName.isNotBlank() && !scannedExtra.merchantName.equals(merchantName.trim(), ignoreCase = true)) {
@@ -2522,6 +2567,22 @@ fun ReceiptEditorScreen(
                 if (scannedExtra.warrantyProduct.isNotBlank()) add("Product: ${scannedExtra.warrantyProduct}")
                 if (scannedExtra.warrantySerial.isNotBlank()) add("Serial/Model: ${scannedExtra.warrantySerial}")
                 if (scannedExtra.warrantyMonths > 0) add("Warranty: ${formatWarrantyTerm(scannedExtra.warrantyMonths, scannedExtra.warrantyLifetime)}")
+            }.joinToString(" • ")
+        }
+        val missingPreview = remember(scannedExtra, hasMissingPayment, hasMissingLocation, hasBetterMerchant) {
+            buildList {
+                if (hasBetterMerchant) add(scannedExtra.merchantName)
+                if (hasMissingPayment) {
+                    val pay = listOf(
+                        scannedExtra.paymentMethod.takeIf { paymentMethod.isBlank() && it.isNotBlank() },
+                        scannedExtra.cardLast4.takeIf { cardLast4.isBlank() && it.isNotBlank() }?.let { "••$it" }
+                    ).filterNotNull().joinToString(" ")
+                    if (pay.isNotBlank()) add(pay)
+                }
+                if (hasMissingLocation) {
+                    val loc = listOf(scannedExtra.region, scannedExtra.provinceState).filter { it.isNotBlank() }.joinToString(", ")
+                    if (loc.isNotBlank()) add(loc) else if (scannedExtra.merchantAddress.isNotBlank()) add(scannedExtra.merchantAddress.take(40))
+                }
             }.joinToString(" • ")
         }
 
@@ -2534,10 +2595,61 @@ fun ReceiptEditorScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Choose what to append from this extra photo. Totals are unchecked by default to avoid double-counting.",
+                        text = "Detected: $scannedCategoryLabel from ${scannedExtra.merchantName.ifBlank { "Extra Photo" }}. Pick what to merge into this receipt.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (canUpgradeCategory || canUpgradeRxSub) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Checkbox(
+                                checked = upgradeCategory,
+                                onCheckedChange = { upgradeCategory = it }
+                            )
+                            Text(
+                                text = "Switch category to $scannedCategoryLabel",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                    if (missingPreview.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Checkbox(
+                                checked = fillMissingDetails,
+                                onCheckedChange = { fillMissingDetails = it }
+                            )
+                            Column(modifier = Modifier.padding(top = 10.dp)) {
+                                Text("Fill missing payment / location / store", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = missingPreview,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    if (hasDifferentDate) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Checkbox(
+                                checked = updateDate,
+                                onCheckedChange = { updateDate = it }
+                            )
+                            Text(
+                                text = "Use invoice date (${formatDisplayDate(scannedExtra.purchaseDate)})",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
                     if (scannedExtra.lineItems.isNotEmpty()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -2563,9 +2675,9 @@ fun ReceiptEditorScreen(
                                 onCheckedChange = { appendNotes = it }
                             )
                             Column(modifier = Modifier.padding(top = 10.dp)) {
-                                Text("Append notes / Rx / serial details", style = MaterialTheme.typography.bodyMedium)
+                                Text("Append notes / Rx / invoice / Ref# details", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = extraNotePreview.take(180),
+                                    text = extraNotePreview.take(200),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 3,
@@ -2574,26 +2686,33 @@ fun ReceiptEditorScreen(
                             }
                         }
                     }
-                    if (scannedExtra.total > 0.0 || scannedExtra.subtotal > 0.0 || scannedExtra.tax > 0.0) {
+                    if (hasScannedAmounts) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        Text(
+                            text = "Amounts (${formatCurrency(scannedExtra.total)} • Sub ${formatCurrency(scannedExtra.subtotal)} • Tax ${formatCurrency(scannedExtra.tax)})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         Row(
-                            verticalAlignment = Alignment.Top,
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Checkbox(
-                                checked = addTotals,
-                                onCheckedChange = { addTotals = it }
-                            )
-                            Column(modifier = Modifier.padding(top = 10.dp)) {
-                                Text(
-                                    text = "Add scanned total (+${formatCurrency(scannedExtra.total)})",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                Text(
-                                    text = "Subtotal ${formatCurrency(scannedExtra.subtotal)} • Tax ${formatCurrency(scannedExtra.tax)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            RadioButton(selected = totalMergeMode == 0, onClick = { totalMergeMode = 0 })
+                            Text("Keep current total (${formatCurrency(currentTotalNum)})", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            RadioButton(selected = totalMergeMode == 1, onClick = { totalMergeMode = 1 })
+                            Text("Replace with scanned amounts", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            RadioButton(selected = totalMergeMode == 2, onClick = { totalMergeMode = 2 })
+                            Text("Add scanned total (+${formatCurrency(scannedExtra.total)})", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -2601,6 +2720,41 @@ fun ReceiptEditorScreen(
             confirmButton = {
                 Button(
                     onClick = {
+                        if (upgradeCategory) {
+                            if (canUpgradeCategory) {
+                                receiptType = scannedExtra.parsedType
+                                if (isNew && !destinationsManuallyChanged) {
+                                    selectedDestinations = defaultTargetsProvider(scannedExtra.parsedType)
+                                }
+                            }
+                            if (scannedExtra.parsedType == ReceiptType.PRESCRIPTION) {
+                                prescriptionCategory = scannedExtra.parsedPrescriptionCategory
+                            }
+                        }
+                        if (fillMissingDetails) {
+                            if (hasBetterMerchant) merchantName = scannedExtra.merchantName.take(120)
+                            if (paymentMethod.isBlank() && scannedExtra.paymentMethod.isNotBlank()) {
+                                paymentMethod = scannedExtra.paymentMethod.take(60)
+                            }
+                            if (cardLast4.isBlank() && scannedExtra.cardLast4.isNotBlank()) {
+                                applyCardLookup(sanitizeCardLast4(scannedExtra.cardLast4))
+                            }
+                            if (merchantAddress.isBlank() && scannedExtra.merchantAddress.isNotBlank()) {
+                                merchantAddress = scannedExtra.merchantAddress.take(200)
+                            }
+                            if (region.isBlank() && scannedExtra.region.isNotBlank()) {
+                                region = scannedExtra.region.take(80)
+                            }
+                            if (provinceState.isBlank() && scannedExtra.provinceState.isNotBlank()) {
+                                provinceState = scannedExtra.provinceState.take(60)
+                            }
+                            if (country.isBlank() && scannedExtra.country.isNotBlank()) {
+                                country = scannedExtra.country.take(60)
+                            }
+                        }
+                        if (updateDate && hasDifferentDate) {
+                            purchaseDate = scannedExtra.purchaseDate
+                        }
                         if (appendItems && scannedExtra.lineItems.isNotEmpty()) {
                             val remaining = (100 - lineItems.size).coerceAtLeast(0)
                             lineItems.addAll(scannedExtra.lineItems.take(remaining))
@@ -2615,13 +2769,20 @@ fun ReceiptEditorScreen(
                         if (warrantySerial.isBlank() && scannedExtra.warrantySerial.isNotBlank()) {
                             warrantySerial = scannedExtra.warrantySerial.take(80)
                         }
-                        if (addTotals) {
-                            val newSub = ((subtotalText.toDoubleOrNull() ?: 0.0) + scannedExtra.subtotal).roundCurrency(2)
-                            val newTax = ((taxText.toDoubleOrNull() ?: 0.0) + scannedExtra.tax).roundCurrency(2)
-                            val newTot = ((totalText.toDoubleOrNull() ?: 0.0) + scannedExtra.total).roundCurrency(2)
-                            if (newSub > 0.0) subtotalText = formatPlainDecimal(newSub)
-                            if (newTax > 0.0) taxText = formatPlainDecimal(newTax)
-                            if (newTot > 0.0) totalText = formatPlainDecimal(newTot)
+                        when (totalMergeMode) {
+                            1 -> {
+                                subtotalText = if (scannedExtra.subtotal > 0.0) formatPlainDecimal(scannedExtra.subtotal) else ""
+                                taxText = if (scannedExtra.tax > 0.0) formatPlainDecimal(scannedExtra.tax) else ""
+                                totalText = if (scannedExtra.total > 0.0) formatPlainDecimal(scannedExtra.total) else ""
+                            }
+                            2 -> {
+                                val newSub = ((subtotalText.toDoubleOrNull() ?: 0.0) + scannedExtra.subtotal).roundCurrency(2)
+                                val newTax = ((taxText.toDoubleOrNull() ?: 0.0) + scannedExtra.tax).roundCurrency(2)
+                                val newTot = ((totalText.toDoubleOrNull() ?: 0.0) + scannedExtra.total).roundCurrency(2)
+                                if (newSub > 0.0) subtotalText = formatPlainDecimal(newSub)
+                                if (newTax > 0.0) taxText = formatPlainDecimal(newTax)
+                                if (newTot > 0.0) totalText = formatPlainDecimal(newTot)
+                            }
                         }
                         pendingExtraScanResult = null
                         onMessage("Merged selected details from extra photo")

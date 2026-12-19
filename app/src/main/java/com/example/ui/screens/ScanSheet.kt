@@ -468,7 +468,7 @@ fun ScanScreen(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Text(
-                                text = "• Lay receipt flat in bright, even light.\n• Capture the store name, date, items/volume, and total in one frame.\n• Attach up to 5 clear photos per receipt in the editor — great for multi-page prescriptions or fading warranties.\n• Use Batch Import to queue up to 15 receipts at once.",
+                                text = "• Lay receipt flat in bright, even light.\n• Capture the store name, date, items/volume, and total in one frame.\n• Have a stapled invoice + card slip (like optometry or pharmacy)? Scan either one first, then add the second photo in the editor to merge details safely.\n• Use Batch Import to queue up to 15 receipts at once.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )

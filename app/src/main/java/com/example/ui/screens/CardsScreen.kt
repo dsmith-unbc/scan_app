@@ -345,7 +345,7 @@ private fun CardProfileEditorDialog(
                         value = personName,
                         onValueChange = { personName = it.take(60) },
                         label = { Text("Person Name *") },
-                        placeholder = { Text("Devon Smith") },
+                        placeholder = { Text("Alex Morgan") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(0.58f)

@@ -760,27 +760,71 @@ fun sanitizeVehicleYear(raw: Long): Long =
 fun todayIsoDate(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
 private val ISO_DATE_REGEX = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+private val SLASH_OR_DASH_DATE_REGEX = Regex("^([0-9]{1,2})[/\\-]([0-9]{1,2})[/\\-]([0-9]{2,4})$")
+private val TEXT_MONTH_PATTERNS = listOf(
+    "MMM d, yyyy",
+    "MMMM d, yyyy",
+    "MMM d yyyy",
+    "MMMM d yyyy",
+    "d MMM yyyy",
+    "d MMMM yyyy",
+    "d-MMM-yyyy",
+    "d/MMM/yyyy"
+)
 
-fun sanitizeIsoDate(raw: String?): String {
-    val trimmed = raw?.trim().orEmpty()
-    if (ISO_DATE_REGEX.matches(trimmed)) {
-        val month = trimmed.substring(5, 7).toIntOrNull() ?: 0
-        val day = trimmed.substring(8, 10).toIntOrNull() ?: 0
-        if (month in 1..12 && day in 1..31) return trimmed
+private fun isValidCalendarDate(year: Int, month: Int, day: Int): Boolean {
+    if (year !in 1990..2100 || month !in 1..12 || day !in 1..31) return false
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+    val candidate = String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
+    return try {
+        sdf.parse(candidate) != null
+    } catch (_: Exception) {
+        false
     }
-    return todayIsoDate()
 }
 
-fun sanitizeOptionalIsoDate(raw: String?): String {
+private fun parseFlexibleIsoDate(raw: String?): String {
     val trimmed = raw?.trim().orEmpty()
     if (trimmed.isEmpty()) return ""
     if (ISO_DATE_REGEX.matches(trimmed)) {
-        val month = trimmed.substring(5, 7).toIntOrNull() ?: 0
-        val day = trimmed.substring(8, 10).toIntOrNull() ?: 0
-        if (month in 1..12 && day in 1..31) return trimmed
+        val y = trimmed.substring(0, 4).toIntOrNull() ?: 0
+        val m = trimmed.substring(5, 7).toIntOrNull() ?: 0
+        val d = trimmed.substring(8, 10).toIntOrNull() ?: 0
+        if (isValidCalendarDate(y, m, d)) return trimmed
+    }
+    val numeric = SLASH_OR_DASH_DATE_REGEX.matchEntire(trimmed)
+    if (numeric != null) {
+        val p1 = numeric.groupValues[1].toIntOrNull() ?: 0
+        val p2 = numeric.groupValues[2].toIntOrNull() ?: 0
+        val rawYear = numeric.groupValues[3].toIntOrNull() ?: 0
+        val year = if (rawYear in 0..99) 2000 + rawYear else rawYear
+        val (month, day) = when {
+            p1 > 12 && p2 in 1..12 -> p2 to p1 // Unambiguously DD/MM/YYYY
+            p2 > 12 && p1 in 1..12 -> p1 to p2 // Unambiguously MM/DD/YYYY
+            else -> p1 to p2
+        }
+        if (isValidCalendarDate(year, month, day)) {
+            return String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
+        }
+    }
+    val normalizedText = trimmed.replace(Regex("\\s+"), " ").replace(",", ", ").replace(Regex(",\\s+"), ", ")
+    for (pattern in TEXT_MONTH_PATTERNS) {
+        try {
+            val parser = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+            val parsed = parser.parse(normalizedText) ?: parser.parse(trimmed)
+            if (parsed != null) {
+                return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(parsed)
+            }
+        } catch (_: Exception) {
+            // Try next pattern
+        }
     }
     return ""
 }
+
+fun sanitizeIsoDate(raw: String?): String = parseFlexibleIsoDate(raw).ifBlank { todayIsoDate() }
+
+fun sanitizeOptionalIsoDate(raw: String?): String = parseFlexibleIsoDate(raw)
 
 fun computeWarrantyExpiryDate(purchaseDateIso: String, months: Int): String {
     if (months <= 0) return ""
