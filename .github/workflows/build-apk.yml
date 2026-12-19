@@ -88,6 +88,16 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
           ls -lh debug.keystore
+          SHA1_COLON=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | awk '/SHA1:/{print $2; exit}')
+          SHA1_PLAIN=$(printf '%s' "$SHA1_COLON" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          echo "APK debug signing SHA-1: $SHA1_COLON"
+          if [ -n "$SHA1_PLAIN" ] && [ -f app/google-services.json ]; then
+            if grep -qi "$SHA1_PLAIN" app/google-services.json; then
+              echo "SHA-1 matches an OAuth client in app/google-services.json."
+            else
+              echo "::warning::APK SHA-1 ($SHA1_COLON) is NOT registered in app/google-services.json! Google Sign-In will fail until you add DEBUG_KEYSTORE_BASE64 secret or register this SHA-1 in Firebase Console."
+            fi
+          fi
 
       - name: Read app version
         id: meta

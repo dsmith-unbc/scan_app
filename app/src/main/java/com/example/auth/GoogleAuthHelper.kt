@@ -9,6 +9,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
 import com.example.data.isFirebaseInitialized
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -127,14 +128,43 @@ fun onGoogleSignInClicked(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
+                val authResult = Firebase.auth
+                    .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
+                    .await()
+                if (authResult.user != null || Firebase.auth.currentUser != null) {
+                    onAuthSuccess()
+                } else {
+                    onAuthError("Google Sign-In completed, but no Firebase user session was created.")
+                }
             } else {
-                onAuthError("Unexpected credential type returned.")
+                onAuthError("Unexpected credential type returned (${cred.type}).")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val detail = (e.errorMessage?.toString() ?: e.message.orEmpty()).trim()
+            val normalized = detail.lowercase()
+            val looksLikeConfigFailure = detail.isNotEmpty() && (
+                "developer console" in normalized ||
+                    "28444" in normalized ||
+                    "reauth" in normalized ||
+                    "10:" in normalized ||
+                    "16:" in normalized ||
+                    "not registered" in normalized ||
+                    "sha" in normalized ||
+                    "error" in normalized ||
+                    "failed" in normalized
+                )
+            Log.w("Auth", "Google Sign-In cancelled/interrupted: type=${e.type} detail=$detail", e)
+            if (looksLikeConfigFailure) {
+                onAuthError("Google Sign-In couldn't complete: $detail")
+            } else {
+                onAuthCancelled()
+            }
+        } catch (e: GetCredentialException) {
+            val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
+                ?: e.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: e.type
+            Log.e("Auth", "Credential Manager error: type=${e.type} detail=$detail", e)
+            onAuthError("Google Sign-In failed: $detail")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
