@@ -44,8 +44,10 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingBasket
 import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,15 +84,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.Household
+import com.example.data.PrescriptionCategory
 import com.example.data.Receipt
 import com.example.data.ReceiptSource
 import com.example.data.ReceiptType
+import com.example.data.WarrantyStatus
+import com.example.data.daysUntilWarrantyExpiry
+import com.example.data.evaluateWarrantyStatus
 import com.example.data.formatCurrency
 import com.example.data.formatDisplayDate
 import com.example.data.formatDistance
 import com.example.data.formatFuelPrice
 import com.example.data.formatFuelVolume
 import com.example.data.formatMonthYearLabel
+import com.example.data.formatWarrantyTerm
 import com.example.data.VaultGroup
 import com.example.ui.components.vaultGroupColor
 import com.example.ui.GasSortMode
@@ -98,11 +105,15 @@ import com.example.ui.GrocerySortMode
 import com.example.ui.LedgerUiState
 import com.example.ui.MiscSortMode
 import com.example.ui.PrescriptionSortMode
+import com.example.ui.PrescriptionSubFilter
 import com.example.ui.ReceiptFilter
 import com.example.ui.TransitSortMode
+import com.example.ui.WarrantySortMode
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldPine
 import com.example.ui.theme.EmeraldPineDeep
+import com.example.ui.theme.EyeCareIndigo
+import com.example.ui.theme.EyeCareIndigoSoft
 import com.example.ui.theme.FuelAmber
 import com.example.ui.theme.FuelAmberSoft
 import com.example.ui.theme.GrocerySage
@@ -113,6 +124,9 @@ import com.example.ui.theme.RxViolet
 import com.example.ui.theme.RxVioletSoft
 import com.example.ui.theme.TransitBlue
 import com.example.ui.theme.TransitBlueSoft
+import com.example.ui.theme.WarrantyTeal
+import com.example.ui.theme.WarrantyTealDark
+import com.example.ui.theme.WarrantyTealSoft
 import com.example.ui.theme.monoAmountStyle
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -126,6 +140,8 @@ fun LedgerScreen(
     grocerySortMode: GrocerySortMode,
     transitSortMode: TransitSortMode = TransitSortMode.DATE,
     prescriptionSortMode: PrescriptionSortMode = PrescriptionSortMode.YEAR,
+    prescriptionSubFilter: PrescriptionSubFilter = PrescriptionSubFilter.ALL,
+    warrantySortMode: WarrantySortMode = WarrantySortMode.EXPIRY,
     miscSortMode: MiscSortMode = MiscSortMode.DATE,
     selectedMiscCategory: String? = null,
     onSearchChange: (String) -> Unit,
@@ -134,6 +150,8 @@ fun LedgerScreen(
     onGrocerySortChange: (GrocerySortMode) -> Unit,
     onTransitSortChange: (TransitSortMode) -> Unit = {},
     onPrescriptionSortChange: (PrescriptionSortMode) -> Unit = {},
+    onPrescriptionSubFilterChange: (PrescriptionSubFilter) -> Unit = {},
+    onWarrantySortChange: (WarrantySortMode) -> Unit = {},
     onMiscSortChange: (MiscSortMode) -> Unit = {},
     onSelectMiscCategory: (String?) -> Unit = {},
     onOpenScan: () -> Unit,
@@ -158,6 +176,8 @@ fun LedgerScreen(
         String?,
         TransitSortMode,
         PrescriptionSortMode,
+        PrescriptionSubFilter,
+        WarrantySortMode,
         MiscSortMode,
         String?
     ) -> List<Receipt>,
@@ -224,6 +244,8 @@ fun LedgerScreen(
                     grocerySortMode,
                     transitSortMode,
                     prescriptionSortMode,
+                    prescriptionSubFilter,
+                    warrantySortMode,
                     miscSortMode,
                     effectiveMiscCategoryFilter,
                     activeGroupFilter
@@ -237,6 +259,8 @@ fun LedgerScreen(
                         activeGroupFilter,
                         transitSortMode,
                         prescriptionSortMode,
+                        prescriptionSubFilter,
+                        warrantySortMode,
                         miscSortMode,
                         effectiveMiscCategoryFilter
                     )
@@ -246,7 +270,18 @@ fun LedgerScreen(
                 val grocerySpend = remember(allReceipts) { allReceipts.filter { it.parsedType == ReceiptType.GROCERY }.sumOf { it.total } }
                 val transitSpend = remember(allReceipts) { allReceipts.filter { it.parsedType == ReceiptType.TRANSIT }.sumOf { it.total } }
                 val rxSpend = remember(allReceipts) { allReceipts.filter { it.parsedType == ReceiptType.PRESCRIPTION }.sumOf { it.total } }
+                val warrantySpend = remember(allReceipts) { allReceipts.filter { it.parsedType == ReceiptType.WARRANTY }.sumOf { it.total } }
                 val miscSpend = remember(allReceipts) { allReceipts.filter { it.parsedType == ReceiptType.MISC }.sumOf { it.total } }
+
+                val rxSubCounts = remember(allReceipts, activeGroupFilter) {
+                    val scopedRx = allReceipts.filter { r ->
+                        (activeGroupFilter.isNullOrBlank() || activeGroupFilter in r.groupIds) &&
+                            r.parsedType == ReceiptType.PRESCRIPTION
+                    }
+                    val pharmacy = scopedRx.count { it.parsedPrescriptionCategory == PrescriptionCategory.PHARMACY }
+                    val eyeCare = scopedRx.count { it.parsedPrescriptionCategory == PrescriptionCategory.EYE_CARE }
+                    Triple(scopedRx.size, pharmacy, eyeCare)
+                }
 
                 val rxYearTotals = remember(filtered, selectedFilter) {
                     if (selectedFilter != ReceiptFilter.PRESCRIPTION) emptyList()
@@ -257,6 +292,20 @@ fun LedgerScreen(
                         .map { (year, list) -> Triple(year, list.sumOf { it.total }, list.size) }
                 }
 
+                val warrantySummary = remember(filtered, selectedFilter) {
+                    if (selectedFilter != ReceiptFilter.WARRANTY) null
+                    else {
+                        val statuses = filtered.map { evaluateWarrantyStatus(it) }
+                        WarrantySummaryStats(
+                            active = statuses.count { it == WarrantyStatus.ACTIVE },
+                            expiringSoon = statuses.count { it == WarrantyStatus.EXPIRING_SOON },
+                            lifetime = statuses.count { it == WarrantyStatus.LIFETIME },
+                            expired = statuses.count { it == WarrantyStatus.EXPIRED },
+                            totalProtectedValue = filtered.sumOf { it.total }
+                        )
+                    }
+                }
+
                 // Compute optional group label for Gas/Grocery/Transit/Prescription/Misc sorting modes
                 val groupedSections: List<Pair<String, List<Receipt>>>? = remember(
                     filtered,
@@ -265,6 +314,8 @@ fun LedgerScreen(
                     grocerySortMode,
                     transitSortMode,
                     prescriptionSortMode,
+                    prescriptionSubFilter,
+                    warrantySortMode,
                     miscSortMode
                 ) {
                     when {
@@ -305,10 +356,17 @@ fun LedgerScreen(
                             filtered.groupBy { r ->
                                 when (prescriptionSortMode) {
                                     PrescriptionSortMode.YEAR -> "Tax Year ${r.yearString.ifBlank { "Unknown" }}"
-                                    PrescriptionSortMode.PHARMACY -> r.merchantName.ifBlank { "Unknown Pharmacy" }
+                                    PrescriptionSortMode.PHARMACY -> r.merchantName.ifBlank {
+                                        if (prescriptionSubFilter == PrescriptionSubFilter.EYE_CARE) "Unknown Provider" else "Unknown Pharmacy"
+                                    }
                                     PrescriptionSortMode.BUYER -> if (r.buyerInitials.isNotBlank()) "${r.buyerInitials}${if (r.buyerName.isNotBlank()) " — ${r.buyerName}" else ""}" else "Unassigned"
                                     else -> ""
                                 }
+                            }.entries.toList().map { it.key to it.value }
+                        }
+                        selectedFilter == ReceiptFilter.WARRANTY && warrantySortMode == WarrantySortMode.BUYER -> {
+                            filtered.groupBy { r ->
+                                if (r.buyerInitials.isNotBlank()) "${r.buyerInitials}${if (r.buyerName.isNotBlank()) " — ${r.buyerName}" else ""}" else "Unassigned"
                             }.entries.toList().map { it.key to it.value }
                         }
                         selectedFilter == ReceiptFilter.MISC && miscSortMode != MiscSortMode.DATE -> {
@@ -452,7 +510,7 @@ fun LedgerScreen(
                     }
 
                     // Summary Card
-                    item(key = "summary") { SpendSummaryCard(totalSpend, gasSpend, grocerySpend, transitSpend, rxSpend, miscSpend, allReceipts.size) }
+                    item(key = "summary") { SpendSummaryCard(totalSpend, gasSpend, grocerySpend, transitSpend, rxSpend, warrantySpend, miscSpend, allReceipts.size) }
 
                     // Search, Category Filter & Dynamic Sort Bar
                     if (allReceipts.isNotEmpty() || searchQuery.isNotBlank()) {
@@ -497,6 +555,7 @@ fun LedgerScreen(
                                                     ReceiptFilter.GROCERY -> { { Icon(Icons.Rounded.ShoppingBasket, contentDescription = null, modifier = Modifier.size(16.dp)) } }
                                                     ReceiptFilter.TRANSIT -> { { Icon(Icons.Rounded.DirectionsTransit, contentDescription = null, modifier = Modifier.size(16.dp)) } }
                                                     ReceiptFilter.PRESCRIPTION -> { { Icon(Icons.Rounded.Medication, contentDescription = null, modifier = Modifier.size(16.dp)) } }
+                                                    ReceiptFilter.WARRANTY -> { { Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(16.dp)) } }
                                                     ReceiptFilter.MISC -> { { Icon(Icons.Rounded.Category, contentDescription = null, modifier = Modifier.size(16.dp)) } }
                                                     ReceiptFilter.ALL -> null
                                                 },
@@ -612,22 +671,82 @@ fun LedgerScreen(
                                         }
                                     }
                                 } else if (selectedFilter == ReceiptFilter.PRESCRIPTION) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            PrescriptionSubFilter.entries.forEach { sub ->
+                                                val count = when (sub) {
+                                                    PrescriptionSubFilter.ALL -> rxSubCounts.first
+                                                    PrescriptionSubFilter.PHARMACY -> rxSubCounts.second
+                                                    PrescriptionSubFilter.EYE_CARE -> rxSubCounts.third
+                                                }
+                                                val activeBg = if (sub == PrescriptionSubFilter.EYE_CARE) EyeCareIndigoSoft else RxVioletSoft
+                                                val activeFg = if (sub == PrescriptionSubFilter.EYE_CARE) EyeCareIndigo else RxViolet
+                                                FilterChip(
+                                                    selected = prescriptionSubFilter == sub,
+                                                    onClick = { onPrescriptionSubFilterChange(sub) },
+                                                    leadingIcon = when (sub) {
+                                                        PrescriptionSubFilter.PHARMACY -> { { Icon(Icons.Rounded.Medication, contentDescription = null, modifier = Modifier.size(15.dp)) } }
+                                                        PrescriptionSubFilter.EYE_CARE -> { { Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(15.dp)) } }
+                                                        PrescriptionSubFilter.ALL -> null
+                                                    },
+                                                    label = { Text("${sub.label} ($count)") },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = activeBg,
+                                                        selectedLabelColor = activeFg,
+                                                        selectedLeadingIconColor = activeFg
+                                                    ),
+                                                    modifier = Modifier.testTag("rx_sub_filter_${sub.name.lowercase()}")
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Rounded.Sort, contentDescription = null, tint = RxViolet, modifier = Modifier.size(18.dp))
+                                            PrescriptionSortMode.entries.forEach { mode ->
+                                                val chipLabel = if (mode == PrescriptionSortMode.PHARMACY && prescriptionSubFilter == PrescriptionSubFilter.EYE_CARE) {
+                                                    "Provider"
+                                                } else {
+                                                    mode.label
+                                                }
+                                                FilterChip(
+                                                    selected = prescriptionSortMode == mode,
+                                                    onClick = { onPrescriptionSortChange(mode) },
+                                                    label = { Text(chipLabel) },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = RxVioletSoft,
+                                                        selectedLabelColor = RxViolet
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else if (selectedFilter == ReceiptFilter.WARRANTY) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Rounded.Sort, contentDescription = null, tint = RxViolet, modifier = Modifier.size(18.dp))
-                                        PrescriptionSortMode.entries.forEach { mode ->
+                                        Icon(Icons.Rounded.Sort, contentDescription = null, tint = WarrantyTeal, modifier = Modifier.size(18.dp))
+                                        WarrantySortMode.entries.forEach { mode ->
                                             FilterChip(
-                                                selected = prescriptionSortMode == mode,
-                                                onClick = { onPrescriptionSortChange(mode) },
+                                                selected = warrantySortMode == mode,
+                                                onClick = { onWarrantySortChange(mode) },
                                                 label = { Text(mode.label) },
                                                 shape = RoundedCornerShape(10.dp),
                                                 colors = FilterChipDefaults.filterChipColors(
-                                                    selectedContainerColor = RxVioletSoft,
-                                                    selectedLabelColor = RxViolet
-                                                )
+                                                    selectedContainerColor = WarrantyTealSoft,
+                                                    selectedLabelColor = WarrantyTealDark
+                                                ),
+                                                modifier = Modifier.testTag("warranty_sort_${mode.name.lowercase()}")
                                             )
                                         }
                                     }
@@ -694,6 +813,18 @@ fun LedgerScreen(
 
                     // Prescriptions Annual Tax Summary Card when viewing Prescriptions tab
                     if (selectedFilter == ReceiptFilter.PRESCRIPTION && rxYearTotals.isNotEmpty()) {
+                        val isEyeFilter = prescriptionSubFilter == PrescriptionSubFilter.EYE_CARE
+                        val rxAccent = if (isEyeFilter) EyeCareIndigo else RxViolet
+                        val rxTitle = when (prescriptionSubFilter) {
+                            PrescriptionSubFilter.ALL -> "Prescriptions & Eye Care Tax Totals"
+                            PrescriptionSubFilter.PHARMACY -> "Pharmacy Rx Tax Totals by Year"
+                            PrescriptionSubFilter.EYE_CARE -> "Eye Care Tax Totals by Year"
+                        }
+                        val rxCountSuffix = when (prescriptionSubFilter) {
+                            PrescriptionSubFilter.ALL -> "total"
+                            PrescriptionSubFilter.PHARMACY -> "Rx"
+                            PrescriptionSubFilter.EYE_CARE -> "eye care"
+                        }
                         item(key = "rx_tax_summary") {
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
@@ -716,11 +847,16 @@ fun LedgerScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Icon(Icons.Rounded.Medication, contentDescription = null, tint = RxViolet, modifier = Modifier.size(18.dp))
-                                            Text("Prescriptions Tax Totals by Year", style = MaterialTheme.typography.titleSmall, color = RxViolet)
+                                            Icon(
+                                                if (isEyeFilter) Icons.Rounded.Visibility else Icons.Rounded.Medication,
+                                                contentDescription = null,
+                                                tint = rxAccent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(rxTitle, style = MaterialTheme.typography.titleSmall, color = rxAccent)
                                         }
                                         Text(
-                                            text = "${filtered.size} Rx",
+                                            text = "${filtered.size} $rxCountSuffix",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -739,12 +875,60 @@ fun LedgerScreen(
                                             Text(
                                                 text = formatCurrency(total),
                                                 style = monoAmountStyle(14.5f, FontWeight.Bold),
-                                                color = RxViolet
+                                                color = rxAccent
                                             )
                                         }
                                         if (idx < rxYearTotals.lastIndex) {
                                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Warranty Coverage Summary Card when viewing Warranties tab
+                    if (selectedFilter == ReceiptFilter.WARRANTY && warrantySummary != null) {
+                        item(key = "warranty_summary") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 1.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("warranty_summary_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = WarrantyTeal, modifier = Modifier.size(18.dp))
+                                            Text("Warranty Coverage Summary", style = MaterialTheme.typography.titleSmall, color = WarrantyTeal)
+                                        }
+                                        Text(
+                                            text = formatCurrency(warrantySummary.totalProtectedValue),
+                                            style = monoAmountStyle(14.5f, FontWeight.Bold),
+                                            color = WarrantyTealDark
+                                        )
+                                    }
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        WarrantyCountPill("Active", warrantySummary.active, WarrantyTealSoft, WarrantyTealDark)
+                                        WarrantyCountPill("Expiring ≤60d", warrantySummary.expiringSoon, FuelAmberSoft, FuelAmber)
+                                        WarrantyCountPill("Lifetime", warrantySummary.lifetime, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                                        WarrantyCountPill("Expired", warrantySummary.expired, MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
@@ -806,6 +990,28 @@ fun LedgerScreen(
     }
 }
 
+private data class WarrantySummaryStats(
+    val active: Int,
+    val expiringSoon: Int,
+    val lifetime: Int,
+    val expired: Int,
+    val totalProtectedValue: Double
+)
+
+@Composable
+private fun WarrantyCountPill(label: String, count: Int, bgColor: Color, fgColor: Color) {
+    Surface(shape = RoundedCornerShape(10.dp), color = bgColor) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(count.toString(), style = monoAmountStyle(13f, FontWeight.Bold), color = fgColor)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = fgColor)
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SpendSummaryCard(
@@ -814,6 +1020,7 @@ private fun SpendSummaryCard(
     grocerySpend: Double,
     transitSpend: Double,
     rxSpend: Double,
+    warrantySpend: Double,
     miscSpend: Double,
     receiptCount: Int
 ) {
@@ -821,6 +1028,7 @@ private fun SpendSummaryCard(
     val groceryFraction = if (totalSpend > 0.0) (grocerySpend / totalSpend).toFloat().coerceIn(0f, 1f) else 0f
     val transitFraction = if (totalSpend > 0.0) (transitSpend / totalSpend).toFloat().coerceIn(0f, 1f) else 0f
     val rxFraction = if (totalSpend > 0.0) (rxSpend / totalSpend).toFloat().coerceIn(0f, 1f) else 0f
+    val warrantyFraction = if (totalSpend > 0.0) (warrantySpend / totalSpend).toFloat().coerceIn(0f, 1f) else 0f
     val miscFraction = if (totalSpend > 0.0) (miscSpend / totalSpend).toFloat().coerceIn(0f, 1f) else 0f
 
     Box(
@@ -847,6 +1055,7 @@ private fun SpendSummaryCard(
                     if (groceryFraction > 0f) Box(modifier = Modifier.weight(groceryFraction).fillMaxHeight().background(EmeraldBright))
                     if (transitFraction > 0f) Box(modifier = Modifier.weight(transitFraction).fillMaxHeight().background(TransitBlue))
                     if (rxFraction > 0f) Box(modifier = Modifier.weight(rxFraction).fillMaxHeight().background(RxViolet))
+                    if (warrantyFraction > 0f) Box(modifier = Modifier.weight(warrantyFraction).fillMaxHeight().background(WarrantyTealSoft))
                     if (miscFraction > 0f) Box(modifier = Modifier.weight(miscFraction).fillMaxHeight().background(MiscSlateSoft))
                 }
             }
@@ -858,7 +1067,10 @@ private fun SpendSummaryCard(
                 SpendLegendStat(dotColor = FuelAmber, label = "Gas", amount = gasSpend)
                 SpendLegendStat(dotColor = EmeraldBright, label = "Groceries", amount = grocerySpend)
                 SpendLegendStat(dotColor = TransitBlue, label = "Transit", amount = transitSpend)
-                SpendLegendStat(dotColor = RxViolet, label = "Rx", amount = rxSpend)
+                SpendLegendStat(dotColor = RxViolet, label = "Rx / Eye", amount = rxSpend)
+                if (warrantySpend > 0.0) {
+                    SpendLegendStat(dotColor = WarrantyTealSoft, label = "Warranties", amount = warrantySpend)
+                }
                 SpendLegendStat(dotColor = MiscSlateSoft, label = "Misc", amount = miscSpend)
             }
         }
@@ -882,27 +1094,48 @@ private fun ReceiptCardRow(receipt: Receipt, onClick: () -> Unit) {
     val isGas = receipt.parsedType == ReceiptType.GAS
     val isTransit = receipt.parsedType == ReceiptType.TRANSIT
     val isRx = receipt.parsedType == ReceiptType.PRESCRIPTION
+    val isEyeCare = isRx && receipt.isEyeCare
+    val isWarranty = receipt.parsedType == ReceiptType.WARRANTY
     val isMisc = receipt.parsedType == ReceiptType.MISC
-    val badgeBg = when (receipt.parsedType) {
-        ReceiptType.GAS -> FuelAmberSoft
-        ReceiptType.GROCERY -> GrocerySageSoft
-        ReceiptType.TRANSIT -> TransitBlueSoft
-        ReceiptType.PRESCRIPTION -> RxVioletSoft
-        ReceiptType.MISC -> MiscSlateSoft
+    val warrantyStatus = remember(receipt) { if (isWarranty) evaluateWarrantyStatus(receipt) else null }
+
+    val badgeBg = when {
+        isEyeCare -> EyeCareIndigoSoft
+        else -> when (receipt.parsedType) {
+            ReceiptType.GAS -> FuelAmberSoft
+            ReceiptType.GROCERY -> GrocerySageSoft
+            ReceiptType.TRANSIT -> TransitBlueSoft
+            ReceiptType.PRESCRIPTION -> RxVioletSoft
+            ReceiptType.WARRANTY -> WarrantyTealSoft
+            ReceiptType.MISC -> MiscSlateSoft
+        }
     }
-    val badgeTint = when (receipt.parsedType) {
-        ReceiptType.GAS -> FuelAmber
-        ReceiptType.GROCERY -> GrocerySage
-        ReceiptType.TRANSIT -> TransitBlue
-        ReceiptType.PRESCRIPTION -> RxViolet
-        ReceiptType.MISC -> MiscSlate
+    val badgeTint = when {
+        isEyeCare -> EyeCareIndigo
+        else -> when (receipt.parsedType) {
+            ReceiptType.GAS -> FuelAmber
+            ReceiptType.GROCERY -> GrocerySage
+            ReceiptType.TRANSIT -> TransitBlue
+            ReceiptType.PRESCRIPTION -> RxViolet
+            ReceiptType.WARRANTY -> WarrantyTeal
+            ReceiptType.MISC -> MiscSlate
+        }
     }
-    val icon = when (receipt.parsedType) {
-        ReceiptType.GAS -> Icons.Rounded.LocalGasStation
-        ReceiptType.GROCERY -> Icons.Rounded.ShoppingBasket
-        ReceiptType.TRANSIT -> Icons.Rounded.DirectionsTransit
-        ReceiptType.PRESCRIPTION -> Icons.Rounded.Medication
-        ReceiptType.MISC -> Icons.Rounded.Category
+    val icon = when {
+        isEyeCare -> Icons.Rounded.Visibility
+        else -> when (receipt.parsedType) {
+            ReceiptType.GAS -> Icons.Rounded.LocalGasStation
+            ReceiptType.GROCERY -> Icons.Rounded.ShoppingBasket
+            ReceiptType.TRANSIT -> Icons.Rounded.DirectionsTransit
+            ReceiptType.PRESCRIPTION -> Icons.Rounded.Medication
+            ReceiptType.WARRANTY -> Icons.Rounded.Shield
+            ReceiptType.MISC -> Icons.Rounded.Category
+        }
+    }
+    val typeBadgeLabel = when {
+        isEyeCare -> "Eye Care"
+        isMisc && receipt.customCategory.isNotBlank() -> receipt.customCategory.trim()
+        else -> receipt.parsedType.displayLabel
     }
 
     Surface(
@@ -921,13 +1154,18 @@ private fun ReceiptCardRow(receipt: Receipt, onClick: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(modifier = Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(badgeBg), contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = receipt.parsedType.displayLabel, tint = badgeTint, modifier = Modifier.size(22.dp))
+                Icon(icon, contentDescription = typeBadgeLabel, tint = badgeTint, modifier = Modifier.size(22.dp))
             }
 
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val primaryTitle = if (isWarranty && receipt.warrantyProduct.isNotBlank()) {
+                        receipt.warrantyProduct
+                    } else {
+                        receipt.merchantName.ifBlank { "Untitled Receipt" }
+                    }
                     Text(
-                        text = receipt.merchantName.ifBlank { "Untitled Receipt" },
+                        text = primaryTitle,
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -944,22 +1182,48 @@ private fun ReceiptCardRow(receipt: Receipt, onClick: () -> Unit) {
                         }
                     }
                     if (receipt.hasImage) {
-                        Icon(Icons.Rounded.Image, contentDescription = "Has saved receipt photo", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
+                        val photoCount = receipt.effectiveImageCount
+                        if (photoCount > 1) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Image, contentDescription = "$photoCount saved photos", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(11.dp))
+                                    Text(
+                                        text = "$photoCount",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        } else {
+                            Icon(Icons.Rounded.Image, contentDescription = "Has saved receipt photo", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
+                        }
                     }
                     if (receipt.parsedSource == ReceiptSource.AI_SCAN) {
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = "AI Scanned", tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(13.dp))
                     }
                 }
 
-                val metaText = if (isGas) {
-                    buildList {
+                val metaText = when {
+                    isGas -> buildList {
                         add(formatDisplayDate(receipt.purchaseDate))
                         if (receipt.effectiveFuelVolume > 0.0) add(formatFuelVolume(receipt.effectiveFuelVolume, receipt.parsedFuelUnit))
                         if (receipt.odometer > 0.0) add("${formatDistance(receipt.odometer, receipt.parsedDistanceUnit)} odo")
                         if (receipt.distanceTraveled > 0.0) add("${formatDistance(receipt.distanceTraveled, receipt.parsedDistanceUnit)} trip")
                     }.joinToString(" • ")
-                } else {
-                    buildList {
+                    isWarranty -> buildList {
+                        if (receipt.merchantName.isNotBlank() && receipt.warrantyProduct.isNotBlank()) add(receipt.merchantName)
+                        add(formatDisplayDate(receipt.purchaseDate))
+                        val term = formatWarrantyTerm(receipt.warrantyMonths, receipt.warrantyLifetime)
+                        if (term.isNotBlank()) add(term)
+                    }.joinToString(" • ")
+                    else -> buildList {
                         add(formatDisplayDate(receipt.purchaseDate))
                         val count = receipt.lineItems.size
                         if (count > 0) add("$count ${if (count == 1) "item" else "items"}")
@@ -969,16 +1233,55 @@ private fun ReceiptCardRow(receipt: Receipt, onClick: () -> Unit) {
                 }
                 Text(metaText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
-                val subTag = buildList {
-                    if (isGas && receipt.vehicleName.isNotBlank()) add(receipt.vehicleName)
-                    if (isMisc && receipt.customCategory.isNotBlank()) add(receipt.customCategory.trim())
-                    if (isRx && receipt.yearString.isNotBlank()) add("Tax ${receipt.yearString}")
-                    if ((isTransit || isRx || isMisc) && receipt.notes.isNotBlank()) add(receipt.notes.lineSequence().first().take(48))
-                    if (receipt.locationSummary.isNotBlank()) add(receipt.locationSummary)
-                    if (!isGas && !isRx) add(receipt.season.label)
-                }.joinToString(" • ")
-                if (subTag.isNotBlank()) {
-                    Text(subTag, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (isWarranty && warrantyStatus != null) {
+                    val (statusBg, statusFg) = when (warrantyStatus) {
+                        WarrantyStatus.ACTIVE -> WarrantyTealSoft to WarrantyTealDark
+                        WarrantyStatus.EXPIRING_SOON -> FuelAmberSoft to FuelAmber
+                        WarrantyStatus.LIFETIME -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                        WarrantyStatus.EXPIRED -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    val expiryDetail = when {
+                        receipt.warrantyLifetime -> "Lifetime coverage"
+                        receipt.warrantyExpiryDate.isNotBlank() -> {
+                            val days = daysUntilWarrantyExpiry(receipt.warrantyExpiryDate)
+                            val dateText = "Exp ${formatDisplayDate(receipt.warrantyExpiryDate)}"
+                            if (days != null && days in 0..60) "$dateText (${days}d left)" else dateText
+                        }
+                        else -> ""
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(shape = RoundedCornerShape(6.dp), color = statusBg) {
+                            Text(
+                                text = warrantyStatus.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = statusFg,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        val extra = buildList {
+                            if (expiryDetail.isNotBlank()) add(expiryDetail)
+                            if (receipt.warrantySerial.isNotBlank()) add("S/N ${receipt.warrantySerial}")
+                        }.joinToString(" • ")
+                        if (extra.isNotBlank()) {
+                            Text(extra, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                } else {
+                    val subTag = buildList {
+                        if (isGas && receipt.vehicleName.isNotBlank()) add(receipt.vehicleName)
+                        if (isMisc && receipt.customCategory.isNotBlank()) add(receipt.customCategory.trim())
+                        if (isRx && receipt.yearString.isNotBlank()) add("Tax ${receipt.yearString}")
+                        if ((isTransit || isRx || isMisc) && receipt.notes.isNotBlank()) add(receipt.notes.lineSequence().first().take(48))
+                        if (receipt.locationSummary.isNotBlank()) add(receipt.locationSummary)
+                        if (!isGas && !isRx) add(receipt.season.label)
+                    }.joinToString(" • ")
+                    if (subTag.isNotBlank()) {
+                        Text(subTag, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
 
@@ -986,16 +1289,14 @@ private fun ReceiptCardRow(receipt: Receipt, onClick: () -> Unit) {
                 Text(formatCurrency(receipt.total), style = monoAmountStyle(15.5f, FontWeight.Bold))
                 if (isGas && receipt.effectivePricePerUnit > 0.0) {
                     Text(formatFuelPrice(receipt.effectivePricePerUnit, receipt.parsedFuelUnit), style = MaterialTheme.typography.labelSmall, color = badgeTint)
-                } else if (isMisc && receipt.customCategory.isNotBlank()) {
+                } else {
                     Text(
-                        text = receipt.customCategory.trim(),
+                        text = typeBadgeLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = badgeTint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                } else {
-                    Text(receipt.parsedType.displayLabel, style = MaterialTheme.typography.labelSmall, color = badgeTint)
                 }
             }
         }

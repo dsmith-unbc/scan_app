@@ -208,6 +208,8 @@ private fun AuthenticatedShell(
     val grocerySortMode by vm.grocerySortMode.collectAsStateWithLifecycle()
     val transitSortMode by vm.transitSortMode.collectAsStateWithLifecycle()
     val prescriptionSortMode by vm.prescriptionSortMode.collectAsStateWithLifecycle()
+    val prescriptionSubFilter by vm.prescriptionSubFilter.collectAsStateWithLifecycle()
+    val warrantySortMode by vm.warrantySortMode.collectAsStateWithLifecycle()
     val miscSortMode by vm.miscSortMode.collectAsStateWithLifecycle()
     val selectedMiscCategory by vm.selectedMiscCategory.collectAsStateWithLifecycle()
     val scanState by vm.scanState.collectAsStateWithLifecycle()
@@ -374,16 +376,17 @@ private fun AuthenticatedShell(
                 defaultTargetsProvider = vm::defaultTargetsFor,
                 onFindLinkedVaultTokens = vm::findLinkedVaultTokens,
                 initialImageBytes = route.initialImageBytes,
-                onLoadStoredImage = { recId -> vm.loadReceiptImage(recId) },
+                onLoadStoredImages = { recId, imgCount -> vm.loadReceiptImages(recId, imgCount) },
                 onCompressPickedImage = { uri, cb -> vm.compressPhotoForEditor(context, uri, cb) },
+                onScanExtraPhoto = { uri, cb -> vm.scanExtraPhotoForAppend(context, uri, cb) },
                 onQuickSaveCard = { vm.saveCardProfile(it) },
-                onSave = { updated, newImageBytes, removeImage, destination, additionalScopes ->
+                onSave = { updated, updatedPhotos, photosChanged, destination, additionalScopes ->
                     if (batchId != null) {
                         vm.saveBatchItem(
                             localId = batchId,
                             receipt = updated,
-                            newImageBytes = newImageBytes,
-                            removeImage = removeImage,
+                            updatedPhotos = updatedPhotos,
+                            photosChanged = photosChanged,
                             saveDestination = destination,
                             additionalCopyScopes = additionalScopes
                         ) {
@@ -393,8 +396,8 @@ private fun AuthenticatedShell(
                         vm.saveReceipt(
                             receipt = updated,
                             isNew = route.isNew,
-                            newImageBytes = newImageBytes,
-                            removeImage = removeImage,
+                            updatedPhotos = updatedPhotos,
+                            photosChanged = photosChanged,
                             saveDestination = destination,
                             additionalCopyScopes = additionalScopes
                         ) {
@@ -568,6 +571,8 @@ private fun AuthenticatedShell(
                                     grocerySortMode = grocerySortMode,
                                     transitSortMode = transitSortMode,
                                     prescriptionSortMode = prescriptionSortMode,
+                                    prescriptionSubFilter = prescriptionSubFilter,
+                                    warrantySortMode = warrantySortMode,
                                     miscSortMode = miscSortMode,
                                     selectedMiscCategory = selectedMiscCategory,
                                     onSearchChange = vm::updateSearchQuery,
@@ -576,6 +581,8 @@ private fun AuthenticatedShell(
                                     onGrocerySortChange = vm::selectGrocerySortMode,
                                     onTransitSortChange = vm::selectTransitSortMode,
                                     onPrescriptionSortChange = vm::selectPrescriptionSortMode,
+                                    onPrescriptionSubFilterChange = vm::selectPrescriptionSubFilter,
+                                    onWarrantySortChange = vm::selectWarrantySortMode,
                                     onMiscSortChange = vm::selectMiscSortMode,
                                     onSelectMiscCategory = vm::selectMiscCategory,
                                     onOpenScan = { overlay = OverlayRoute.Scan },
@@ -584,6 +591,7 @@ private fun AuthenticatedShell(
                                             ReceiptFilter.GAS -> ReceiptType.GAS
                                             ReceiptFilter.TRANSIT -> ReceiptType.TRANSIT
                                             ReceiptFilter.PRESCRIPTION -> ReceiptType.PRESCRIPTION
+                                            ReceiptFilter.WARRANTY -> ReceiptType.WARRANTY
                                             ReceiptFilter.MISC -> ReceiptType.MISC
                                             ReceiptFilter.GROCERY, ReceiptFilter.ALL -> ReceiptType.GROCERY
                                         }

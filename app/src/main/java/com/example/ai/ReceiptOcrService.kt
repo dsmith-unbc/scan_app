@@ -11,13 +11,16 @@ import com.example.data.DistanceUnit
 import com.example.data.FuelUnit
 import com.example.data.GROCERY_CATEGORIES
 import com.example.data.LITERS_PER_US_GALLON
+import com.example.data.PrescriptionCategory
 import com.example.data.Receipt
 import com.example.data.ReceiptLineItem
 import com.example.data.ReceiptSource
 import com.example.data.ReceiptType
+import com.example.data.computeWarrantyExpiryDate
 import com.example.data.roundCurrency
 import com.example.data.sanitizeCardLast4
 import com.example.data.sanitizeIsoDate
+import com.example.data.sanitizeOptionalIsoDate
 import com.example.data.todayIsoDate
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -64,18 +67,33 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 )
 
 private const val RECEIPT_EXTRACTION_PROMPT = """
-You are an expert OCR receipt analyzer specializing in GAS (fuel station), GROCERY, TRANSIT (public transit, ferry, taxi), PRESCRIPTION (pharmacy Rx / medical prescriptions for taxes), and MISC (all other purchases) receipts from Canada, USA, and worldwide.
+You are an expert OCR receipt analyzer specializing in GAS (fuel station), GROCERY, TRANSIT (public transit, ferry, taxi), PRESCRIPTION (pharmacy Rx and eye care/vision receipts for taxes), WARRANTY (product warranty, protection plan, and durable-goods purchase receipts worth keeping for warranty coverage), and MISC (all other purchases) receipts from Canada, USA, and worldwide.
 Carefully read every visible character on the receipt and extract structured fields.
 
 Rules:
 - Classify receiptType as:
   - "GAS" if it is a fuel/gas station purchase (gasoline, diesel, E85, liters, gallons, PPG, $/L, pump).
   - "TRANSIT" if it is public transit or passenger transportation including TransLink, Compass Card, SkyTrain, SeaBus, West Coast Express, bus fare/pass, BC Ferries, ferry ticket/vehicle reservation, taxi/cab (Yellow Cab, Black Top, MacLure's, etc.), ride-hail (Uber, Lyft), streetcar, subway, or commuter rail.
-  - "PRESCRIPTION" if it is a pharmacy prescription / Rx receipt showing Rx number, DIN, dispensing fee, medication/drug name, pharmacist/prescriber, or prescription co-pay (e.g., Shoppers Drug Mart Rx, London Drugs Pharmacy Rx, Rexall Rx, Pharmasave Rx, CVS/Walgreens Pharmacy Rx). Note: general drugstore snacks/cosmetics without prescription details belong in GROCERY or MISC.
+  - "PRESCRIPTION" if it is either:
+    (a) a pharmacy prescription / Rx receipt showing Rx number, DIN, dispensing fee, medication/drug name, pharmacist/prescriber, or prescription co-pay (e.g., Shoppers Drug Mart Rx, London Drugs Pharmacy Rx, Rexall Rx, Pharmasave Rx, CVS/Walgreens Pharmacy Rx), OR
+    (b) an eye care / vision receipt from an optometrist, ophthalmologist, eye doctor, eye clinic, or optical shop covering eye exams, contact lenses, prescription glasses, frames, lenses, or contact solution billed with vision care (e.g., LensCrafters, Pearle Vision, Costco Optical, Clearly, Warby Parker, Bailey Nelson, FYI Doctors, eye clinic).
+    Note: general drugstore snacks/cosmetics without prescription or vision details belong in GROCERY or MISC.
+  - "WARRANTY" if the receipt explicitly lists a warranty, extended warranty, protection plan, AppleCare, guarantee, or serial number for a durable product/appliance/electronics/furniture/tool purchase (e.g., Best Buy, Apple Store, Home Depot appliance, Costco electronics, Canadian Tire tool with warranty, mattress/furniture store).
   - "GROCERY" if it is a supermarket, grocery store, or food/household market purchase.
-  - "MISC" if it does not clearly fit GAS, GROCERY, TRANSIT, or PRESCRIPTION (e.g., hardware stores, restaurants/dining, clothing, electronics, pet care, home repair, automotive parts, gifts).
+  - "MISC" if it does not clearly fit GAS, GROCERY, TRANSIT, PRESCRIPTION, or WARRANTY (e.g., restaurants/dining, clothing, pet care, home repair consumables, gifts).
+- If receiptType is "PRESCRIPTION", set prescriptionCategory to:
+  - "EYE_CARE" for optometrists, eye exams, ophthalmologists, contact lenses, eyeglasses, frames, prescription sunglasses, or optical stores.
+  - "PHARMACY" for pharmacy/drugstore medications and Rx prescriptions.
+  Otherwise set prescriptionCategory to "".
+- If receiptType is "WARRANTY", extract:
+  - warrantyProduct: concise product/item name covered by the warranty (e.g. "Samsung 65\" OLED TV", "Dyson V15 Vacuum"), else "".
+  - warrantySerial: serial number, model number, or IMEI if printed, else "".
+  - warrantyLifetime: true ONLY if the receipt explicitly says lifetime warranty, else false.
+  - warrantyMonths: warranty duration in months (e.g. 1 year = 12, 2 years = 24, 5 years = 60, 10 years = 120). Set 0 if lifetime or unspecified.
+  - warrantyExpiryDate: YYYY-MM-DD expiration date if explicitly printed or calculated from purchaseDate + warrantyMonths, else "".
+  Otherwise set warrantyProduct/warrantySerial/warrantyExpiryDate to "", warrantyMonths to 0, and warrantyLifetime to false.
 - If receiptType is "MISC", set customCategory to a concise 1-2 word category label (e.g. "Hardware", "Dining", "Clothing", "Electronics", "Pet Care", "Home Repair", "Gifts", "Auto Parts"); otherwise set customCategory to "".
-- Extract merchantName (store/station/pharmacy/transit brand name, concise and clean, e.g. "Real Canadian Superstore", "Petro-Canada", "TransLink", "BC Ferries", "Shoppers Drug Mart").
+- Extract merchantName (store/station/pharmacy/clinic/transit brand name, concise and clean, e.g. "Real Canadian Superstore", "Petro-Canada", "TransLink", "BC Ferries", "Shoppers Drug Mart", "Costco Optical", "Best Buy").
 - Extract merchantAddress concisely if visible, else "".
 - Extract location fields from the address or header if visible:
   - region: city or metro area (e.g. "Toronto", "Vancouver", "Austin"), else "".
@@ -94,7 +112,7 @@ Rules:
   - odometer: cumulative lifetime vehicle dashboard odometer reading (usually 5-7 digits, e.g. 94210.5, or explicitly labeled "ODO"/"Odometer"), up to 0.1 decimal place. NEVER put a trip meter or handwritten distance since last fill-up in odometer. Return 0.0 if no total odometer reading is shown.
   - distanceTraveled: trip meter reading or manual distance traveled since last fill-up (usually 2-4 digits, e.g. "485.2", "520 km", "312.4 mi", often handwritten near the top or margin of a gas receipt or labeled "Trip"/"Dist"/"Trip A"), up to 0.1 decimal place. If only a single fill-up/trip distance is written without an ODO label, put it in distanceTraveled and leave odometer as 0.0. Never copy the same number into both odometer and distanceTraveled.
 - For GROCERY receipts: extract each purchased line item into lineItems with name (clean readable product name), quantity (numeric, default 1.0), unitPrice, lineTotal, and itemCategory (one of: Produce, Dairy, Meat & Deli, Bakery, Pantry, Beverages, Frozen, Snacks, Household, Other). Skip discount/subtotal/tax lines unless item-specific.
-- For TRANSIT, PRESCRIPTION, and MISC receipts: set fuelVolume, pricePerUnit, odometer, and distanceTraveled to 0.0; extract itemized medications/fares/items into lineItems if clearly itemized (category "Other"). For PRESCRIPTION receipts, summarize Rx #, medication name, or patient name briefly in notes if visible; for TRANSIT receipts summarize route, zone, or ferry sailing in notes.
+- For TRANSIT, PRESCRIPTION, WARRANTY, and MISC receipts: set fuelVolume, pricePerUnit, odometer, and distanceTraveled to 0.0; extract itemized medications/eye-care services/products/fares/items into lineItems if clearly itemized (category "Other"). For PRESCRIPTION receipts, summarize Rx #, medication name, eye exam/contacts/glasses details, or patient name briefly in notes if visible; for WARRANTY receipts summarize protection plan or coverage terms in notes; for TRANSIT receipts summarize route, zone, or ferry sailing in notes.
 - Include any helpful brief note in notes, max 1 sentence.
 - Never fabricate items or prices not present on the receipt.
 """
@@ -125,8 +143,20 @@ class ReceiptOcrService(
 
     private val receiptSchema = Schema.obj(
         properties = mapOf(
-            "receiptType" to Schema.enumeration(listOf("GAS", "GROCERY", "TRANSIT", "PRESCRIPTION", "MISC"), "GAS, GROCERY, TRANSIT, PRESCRIPTION, or MISC"),
+            "receiptType" to Schema.enumeration(
+                listOf("GAS", "GROCERY", "TRANSIT", "PRESCRIPTION", "WARRANTY", "MISC"),
+                "GAS, GROCERY, TRANSIT, PRESCRIPTION, WARRANTY, or MISC"
+            ),
             "customCategory" to Schema.string("Short 1-2 word category label when receiptType is MISC (e.g. Hardware, Dining, Clothing), else empty string"),
+            "prescriptionCategory" to Schema.enumeration(
+                listOf("", "PHARMACY", "EYE_CARE"),
+                "PHARMACY for pharmacy Rx, EYE_CARE for eye doctor/contacts/glasses, or empty string for non-prescription receipts"
+            ),
+            "warrantyProduct" to Schema.string("Product or item name covered by warranty, else empty string"),
+            "warrantySerial" to Schema.string("Serial or model number on warranty receipt, else empty string"),
+            "warrantyMonths" to Schema.integer("Warranty duration in months (e.g. 12, 24, 60, 120), or 0 if lifetime/absent"),
+            "warrantyLifetime" to Schema.boolean("True only if lifetime warranty is explicitly listed"),
+            "warrantyExpiryDate" to Schema.string("Warranty expiry date in YYYY-MM-DD format if visible or derivable, else empty string"),
             "merchantName" to Schema.string("Store or gas station name"),
             "merchantAddress" to Schema.string("Optional store/station address"),
             "region" to Schema.string("City or region from receipt header/address"),
@@ -146,7 +176,7 @@ class ReceiptOcrService(
             "odometer" to Schema.double("Total lifetime dashboard odometer reading (typically 5-7 digits or labeled ODO, to 0.1 decimal place). NEVER a trip meter or handwritten fill-up distance. 0 if absent."),
             "distanceTraveled" to Schema.double("Trip meter or manual distance since last fill-up (typically 2-4 digits, e.g. handwritten on receipt or labeled Trip/Dist, to 0.1 decimal place) in distanceUnit. Never duplicate into odometer. 0 if absent."),
             "notes" to Schema.string("Brief note or empty string"),
-            "lineItems" to Schema.array(lineItemSchema, "Grocery line items extracted from the receipt")
+            "lineItems" to Schema.array(lineItemSchema, "Grocery or itemized line items extracted from the receipt")
         )
     )
 
@@ -264,13 +294,20 @@ class ReceiptOcrService(
             when (type) {
                 ReceiptType.GAS -> "Gas Station"
                 ReceiptType.TRANSIT -> "Transit Fare"
-                ReceiptType.PRESCRIPTION -> "Pharmacy"
+                ReceiptType.PRESCRIPTION -> {
+                    val rxCat = PrescriptionCategory.fromWire(json.optString("prescriptionCategory", ""))
+                    if (rxCat == PrescriptionCategory.EYE_CARE) "Eye Care Clinic" else "Pharmacy"
+                }
+                ReceiptType.WARRANTY -> "Warranty Item"
                 ReceiptType.MISC -> "Merchant"
                 ReceiptType.GROCERY -> "Grocery Store"
             }
         }.take(120)
         val customCategory = if (type == ReceiptType.MISC) {
             json.optString("customCategory", "").trim().take(60)
+        } else ""
+        val prescriptionCategory = if (type == ReceiptType.PRESCRIPTION) {
+            PrescriptionCategory.fromWire(json.optString("prescriptionCategory", "")).wireValue
         } else ""
 
         val date = sanitizeIsoDate(json.optString("purchaseDate", todayIsoDate()))
@@ -328,6 +365,20 @@ class ReceiptOcrService(
             if (fuelUnit == FuelUnit.L) (resolvedPricePerUnit * LITERS_PER_US_GALLON).roundCurrency(3) else resolvedPricePerUnit
         } else 0.0
 
+        val warrantyLifetime = type == ReceiptType.WARRANTY && json.optBoolean("warrantyLifetime", false)
+        val rawWarrantyMonths = json.optInt("warrantyMonths", 0).coerceIn(0, 1200)
+        val warrantyMonths = if (type == ReceiptType.WARRANTY && !warrantyLifetime) rawWarrantyMonths else 0
+        val rawWarrantyExpiry = sanitizeOptionalIsoDate(json.optString("warrantyExpiryDate", ""))
+        val warrantyExpiryDate = if (type == ReceiptType.WARRANTY && !warrantyLifetime) {
+            rawWarrantyExpiry.ifBlank { computeWarrantyExpiryDate(date, warrantyMonths) }
+        } else ""
+        val warrantyProduct = if (type == ReceiptType.WARRANTY) {
+            json.optString("warrantyProduct", "").trim().take(120)
+        } else ""
+        val warrantySerial = if (type == ReceiptType.WARRANTY) {
+            json.optString("warrantySerial", "").trim().take(80)
+        } else ""
+
         return Receipt(
             merchantName = merchantName,
             receiptType = type.wireValue,
@@ -353,7 +404,13 @@ class ReceiptOcrService(
             provinceState = json.optString("provinceState", "").trim().take(60),
             country = json.optString("country", "").trim().take(60),
             distanceTraveled = if (type == ReceiptType.GAS) distanceTraveled else 0.0,
-            customCategory = customCategory
+            customCategory = customCategory,
+            prescriptionCategory = prescriptionCategory,
+            warrantyMonths = warrantyMonths,
+            warrantyLifetime = warrantyLifetime,
+            warrantyExpiryDate = warrantyExpiryDate,
+            warrantyProduct = warrantyProduct,
+            warrantySerial = warrantySerial
         )
     }
 

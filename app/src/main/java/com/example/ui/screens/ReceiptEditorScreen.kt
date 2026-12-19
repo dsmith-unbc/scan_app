@@ -51,13 +51,18 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingBasket
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -80,6 +85,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +110,8 @@ import com.example.data.FuelUnit
 import com.example.data.GROCERY_CATEGORIES
 import com.example.data.Household
 import com.example.data.KM_PER_MILE
+import com.example.data.MAX_RECEIPT_PHOTOS
+import com.example.data.PrescriptionCategory
 import com.example.data.Receipt
 import com.example.data.ReceiptLineItem
 import com.example.data.ReceiptSource
@@ -114,11 +122,17 @@ import com.example.data.TARGET_HOUSEHOLD_PREFIX
 import com.example.data.TARGET_PERSONAL
 import com.example.data.VaultGroup
 import com.example.data.Vehicle
+import com.example.data.WARRANTY_DURATION_PRESETS
+import com.example.data.WarrantyStatus
+import com.example.data.computeWarrantyExpiryDate
+import com.example.data.daysUntilWarrantyExpiry
+import com.example.data.evaluateWarrantyStatus
 import com.example.data.findNextOdometerReceipt
 import com.example.data.findPreviousOdometerReceipt
 import com.example.data.formatCurrency
 import com.example.data.formatDisplayDate
 import com.example.data.formatDistance
+import com.example.data.formatWarrantyTerm
 import com.example.data.groupTargetToken
 import com.example.data.householdTargetToken
 import com.example.data.parseGroupIdFromToken
@@ -126,10 +140,13 @@ import com.example.data.resolveSaveDestination
 import com.example.data.roundCurrency
 import com.example.data.sanitizeCardLast4
 import com.example.data.sanitizeIsoDate
+import com.example.data.sanitizeOptionalIsoDate
 import com.example.export.ExcelExporter
 import com.example.ui.components.FullScreenReceiptPhotoDialog
 import com.example.ui.components.ReceiptPhotoCard
 import com.example.ui.components.vaultGroupColor
+import com.example.ui.theme.EyeCareIndigo
+import com.example.ui.theme.EyeCareIndigoSoft
 import com.example.ui.theme.FuelAmber
 import com.example.ui.theme.FuelAmberSoft
 import com.example.ui.theme.GrocerySage
@@ -140,6 +157,9 @@ import com.example.ui.theme.RxViolet
 import com.example.ui.theme.RxVioletSoft
 import com.example.ui.theme.TransitBlue
 import com.example.ui.theme.TransitBlueSoft
+import com.example.ui.theme.WarrantyTeal
+import com.example.ui.theme.WarrantyTealDark
+import com.example.ui.theme.WarrantyTealSoft
 import com.example.ui.theme.monoAmountStyle
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -162,10 +182,13 @@ fun ReceiptEditorScreen(
     defaultTargetsProvider: (ReceiptType) -> Set<String> = { setOf(TARGET_PERSONAL) },
     onFindLinkedVaultTokens: suspend (Receipt) -> Set<String> = { emptySet() },
     initialImageBytes: ByteArray? = null,
-    onLoadStoredImage: suspend (String) -> ByteArray? = { null },
+    onLoadStoredImages: suspend (String, Int) -> List<ByteArray> = { _, _ -> emptyList() },
     onCompressPickedImage: (Uri, (ByteArray?) -> Unit) -> Unit = { _, cb -> cb(null) },
+    onScanExtraPhoto: (Uri, (Result<Receipt>) -> Unit) -> Unit = { _, cb ->
+        cb(Result.failure(IllegalStateException("AI scanning unavailable.")))
+    },
     onQuickSaveCard: (CardProfile) -> Unit,
-    onSave: (Receipt, ByteArray?, Boolean, SaveDestination, Set<String?>) -> Unit,
+    onSave: (Receipt, List<ByteArray>, Boolean, SaveDestination, Set<String?>) -> Unit,
     onDelete: (String) -> Unit,
     onBack: () -> Unit,
     onMessage: (String) -> Unit
@@ -173,17 +196,64 @@ fun ReceiptEditorScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var currentImageBytes by remember(initialReceipt) { mutableStateOf(initialImageBytes) }
-    var pendingNewImageBytes by remember(initialReceipt) { mutableStateOf(if (isNew) initialImageBytes else null) }
-    var imageRemoved by remember(initialReceipt) { mutableStateOf(false) }
+    val photos = remember(initialReceipt) {
+        mutableStateListOf<ByteArray>().apply {
+            if (initialImageBytes != null) add(initialImageBytes)
+        }
+    }
+    var photosModified by remember(initialReceipt) { mutableStateOf(isNew && initialImageBytes != null) }
     var isLoadingImage by remember(initialReceipt) { mutableStateOf(false) }
     var showFullPhoto by remember { mutableStateOf(false) }
+    var fullPhotoInitialIndex by remember { mutableIntStateOf(0) }
+    var pendingReplaceIndex by remember { mutableStateOf<Int?>(null) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingExtraPhotoChoice by remember { mutableStateOf<Pair<Uri, ByteArray>?>(null) }
+    var isScanningExtraPhoto by remember { mutableStateOf(false) }
+    var pendingExtraScanResult by remember { mutableStateOf<Receipt?>(null) }
 
-    LaunchedEffect(initialReceipt.id, initialReceipt.hasImage) {
-        if (currentImageBytes == null && !imageRemoved && initialReceipt.hasImage && initialReceipt.id.isNotBlank()) {
+    LaunchedEffect(initialReceipt.id, initialReceipt.effectiveImageCount) {
+        if (photos.isEmpty() && !photosModified && initialReceipt.effectiveImageCount > 0 && initialReceipt.id.isNotBlank()) {
             isLoadingImage = true
-            currentImageBytes = onLoadStoredImage(initialReceipt.id)
+            val loaded = onLoadStoredImages(initialReceipt.id, initialReceipt.effectiveImageCount)
+            if (!photosModified && photos.isEmpty()) {
+                photos.addAll(loaded.take(MAX_RECEIPT_PHOTOS))
+            }
             isLoadingImage = false
+        }
+    }
+
+    fun handlePickedOrCapturedUri(uri: Uri) {
+        val replaceIdx = pendingReplaceIndex
+        pendingReplaceIndex = null
+        isLoadingImage = true
+        onCompressPickedImage(uri) { compressed ->
+            isLoadingImage = false
+            if (compressed == null) return@onCompressPickedImage
+            if (replaceIdx != null && replaceIdx in photos.indices) {
+                photos[replaceIdx] = compressed
+                photosModified = true
+            } else if (photos.isEmpty()) {
+                photos.add(compressed)
+                photosModified = true
+            } else if (photos.size < MAX_RECEIPT_PHOTOS) {
+                photos.add(compressed)
+                photosModified = true
+                pendingExtraPhotoChoice = uri to compressed
+            } else {
+                onMessage("Maximum of $MAX_RECEIPT_PHOTOS photos reached.")
+            }
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { saved ->
+        val uri = pendingCameraUri
+        pendingCameraUri = null
+        if (saved && uri != null) {
+            handlePickedOrCapturedUri(uri)
+        } else {
+            pendingReplaceIndex = null
         }
     }
 
@@ -191,16 +261,32 @@ fun ReceiptEditorScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            isLoadingImage = true
-            onCompressPickedImage(uri) { compressed ->
-                isLoadingImage = false
-                if (compressed != null) {
-                    currentImageBytes = compressed
-                    pendingNewImageBytes = compressed
-                    imageRemoved = false
-                }
-            }
+            handlePickedOrCapturedUri(uri)
+        } else {
+            pendingReplaceIndex = null
         }
+    }
+
+    fun launchCamera(replaceIndex: Int?) {
+        pendingReplaceIndex = replaceIndex
+        val uri = runCatching { createTempReceiptUri(context) }.getOrElse {
+            pendingReplaceIndex = null
+            onMessage("Could not prepare camera file.")
+            return
+        }
+        pendingCameraUri = uri
+        runCatching { cameraLauncher.launch(uri) }.onFailure {
+            pendingCameraUri = null
+            pendingReplaceIndex = null
+            onMessage("No camera app available on this device.")
+        }
+    }
+
+    fun launchGallery(replaceIndex: Int?) {
+        pendingReplaceIndex = replaceIndex
+        photoPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
     }
 
     var receiptType by remember(initialReceipt) { mutableStateOf(initialReceipt.parsedType) }
@@ -273,6 +359,34 @@ fun ReceiptEditorScreen(
     }
     var notes by remember(initialReceipt) { mutableStateOf(initialReceipt.notes) }
 
+    // Prescription sub-category (Pharmacy vs Eye Care)
+    var prescriptionCategory by remember(initialReceipt) {
+        mutableStateOf(initialReceipt.parsedPrescriptionCategory)
+    }
+
+    // Warranty fields
+    var warrantyLifetime by remember(initialReceipt) { mutableStateOf(initialReceipt.warrantyLifetime) }
+    var warrantyProduct by remember(initialReceipt) { mutableStateOf(initialReceipt.warrantyProduct) }
+    var warrantySerial by remember(initialReceipt) { mutableStateOf(initialReceipt.warrantySerial) }
+    var warrantyYearsText by remember(initialReceipt) {
+        mutableStateOf(
+            if (!initialReceipt.warrantyLifetime && initialReceipt.warrantyMonths >= 12) {
+                (initialReceipt.warrantyMonths / 12).toString()
+            } else ""
+        )
+    }
+    var warrantyMonthsText by remember(initialReceipt) {
+        mutableStateOf(
+            if (!initialReceipt.warrantyLifetime && (initialReceipt.warrantyMonths % 12) > 0) {
+                (initialReceipt.warrantyMonths % 12).toString()
+            } else ""
+        )
+    }
+    var warrantyExpiryDate by remember(initialReceipt) {
+        mutableStateOf(sanitizeOptionalIsoDate(initialReceipt.warrantyExpiryDate))
+    }
+    var showWarrantyExpiryPicker by remember { mutableStateOf(false) }
+
     // Gas fields
     var selectedVehicleId by remember(initialReceipt) { mutableStateOf(initialReceipt.vehicleId) }
     var selectedVehicleName by remember(initialReceipt) { mutableStateOf(initialReceipt.vehicleName) }
@@ -325,6 +439,13 @@ fun ReceiptEditorScreen(
         }
     }
 
+    fun currentWarrantyTotalMonths(): Int {
+        if (warrantyLifetime) return 0
+        val yrs = warrantyYearsText.toIntOrNull()?.coerceIn(0, 100) ?: 0
+        val mos = warrantyMonthsText.toIntOrNull()?.coerceIn(0, 1199) ?: 0
+        return (yrs * 12 + mos).coerceIn(0, 1200)
+    }
+
     fun buildCurrentReceipt(): Receipt {
         val subtotal = subtotalText.toDoubleOrNull()?.coerceIn(0.0, 100000.0) ?: 0.0
         val tax = taxText.toDoubleOrNull()?.coerceIn(0.0, 100000.0) ?: 0.0
@@ -333,10 +454,17 @@ fun ReceiptEditorScreen(
         val pricePerUnit = priceUnitText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
         val odometer = odometerText.toDoubleOrNull()?.coerceIn(0.0, 3_000_000.0) ?: 0.0
         val distanceTraveled = distanceTraveledText.toDoubleOrNull()?.coerceIn(0.0, 50_000.0) ?: 0.0
+        val cleanDate = sanitizeIsoDate(purchaseDate)
+        val totalWarrantyMonths = currentWarrantyTotalMonths()
+        val resolvedWarrantyExpiry = if (receiptType == ReceiptType.WARRANTY && !warrantyLifetime) {
+            sanitizeOptionalIsoDate(warrantyExpiryDate).ifBlank {
+                computeWarrantyExpiryDate(cleanDate, totalWarrantyMonths)
+            }
+        } else ""
         return initialReceipt.copy(
             merchantName = merchantName.trim(),
             receiptType = receiptType.wireValue,
-            purchaseDate = sanitizeIsoDate(purchaseDate),
+            purchaseDate = cleanDate,
             subtotal = subtotal.roundCurrency(2),
             tax = tax.roundCurrency(2),
             total = total.roundCurrency(2),
@@ -349,6 +477,12 @@ fun ReceiptEditorScreen(
             provinceState = provinceState.trim(),
             country = country.trim(),
             customCategory = if (receiptType == ReceiptType.MISC) customCategory.trim().take(60) else "",
+            prescriptionCategory = if (receiptType == ReceiptType.PRESCRIPTION) prescriptionCategory.wireValue else "",
+            warrantyMonths = if (receiptType == ReceiptType.WARRANTY && !warrantyLifetime) totalWarrantyMonths else 0,
+            warrantyLifetime = receiptType == ReceiptType.WARRANTY && warrantyLifetime,
+            warrantyExpiryDate = resolvedWarrantyExpiry,
+            warrantyProduct = if (receiptType == ReceiptType.WARRANTY) warrantyProduct.trim().take(120) else "",
+            warrantySerial = if (receiptType == ReceiptType.WARRANTY) warrantySerial.trim().take(80) else "",
             notes = notes.trim(),
             fuelUnit = fuelUnit.wireValue,
             distanceUnit = distanceUnit.wireValue,
@@ -373,11 +507,17 @@ fun ReceiptEditorScreen(
     val hasUnsavedChanges = run {
         if (isNew) {
             initialReceipt.parsedSource == ReceiptSource.AI_SCAN ||
+                photos.isNotEmpty() ||
                 merchantName.isNotBlank() ||
                 totalText.isNotBlank() ||
                 subtotalText.isNotBlank() ||
                 taxText.isNotBlank() ||
                 customCategory.isNotBlank() ||
+                warrantyProduct.isNotBlank() ||
+                warrantySerial.isNotBlank() ||
+                warrantyYearsText.isNotBlank() ||
+                warrantyMonthsText.isNotBlank() ||
+                warrantyLifetime ||
                 notes.isNotBlank() ||
                 lineItems.isNotEmpty() ||
                 odometerText.isNotBlank() ||
@@ -388,6 +528,7 @@ fun ReceiptEditorScreen(
                 paymentMethod.isNotBlank() ||
                 selectedVehicleId.isNotBlank() ||
                 receiptType != initialReceipt.parsedType ||
+                prescriptionCategory != initialReceipt.parsedPrescriptionCategory ||
                 sanitizeIsoDate(purchaseDate) != sanitizeIsoDate(initialReceipt.purchaseDate)
         } else {
             val current = buildCurrentReceipt()
@@ -401,9 +542,18 @@ fun ReceiptEditorScreen(
             val initPpu = if (initType == ReceiptType.GAS) initialReceipt.effectivePricePerUnit.roundCurrency(3) else 0.0
             val initOdo = if (initType == ReceiptType.GAS) initialReceipt.odometer.roundCurrency(1) else 0.0
             val initTrip = if (initType == ReceiptType.GAS) initialReceipt.distanceTraveled.roundCurrency(1) else 0.0
+            val initRxCat = if (initType == ReceiptType.PRESCRIPTION) initialReceipt.parsedPrescriptionCategory.wireValue else ""
+            val initWarrantyLifetime = initType == ReceiptType.WARRANTY && initialReceipt.warrantyLifetime
+            val initWarrantyMonths = if (initType == ReceiptType.WARRANTY && !initWarrantyLifetime) initialReceipt.warrantyMonths else 0
+            val initWarrantyExpiry = if (initType == ReceiptType.WARRANTY && !initWarrantyLifetime) {
+                sanitizeOptionalIsoDate(initialReceipt.warrantyExpiryDate).ifBlank {
+                    computeWarrantyExpiryDate(sanitizeIsoDate(initialReceipt.purchaseDate), initWarrantyMonths)
+                }
+            } else ""
+            val initWarrantyProduct = if (initType == ReceiptType.WARRANTY) initialReceipt.warrantyProduct.trim() else ""
+            val initWarrantySerial = if (initType == ReceiptType.WARRANTY) initialReceipt.warrantySerial.trim() else ""
 
-            val photoChanged = pendingNewImageBytes != null || imageRemoved
-            photoChanged ||
+            photosModified ||
                 current.receiptType != initType.wireValue ||
                 current.merchantName != initialReceipt.merchantName.trim() ||
                 current.purchaseDate != sanitizeIsoDate(initialReceipt.purchaseDate) ||
@@ -419,6 +569,12 @@ fun ReceiptEditorScreen(
                 current.provinceState != initialReceipt.provinceState.trim() ||
                 current.country != initialReceipt.country.trim() ||
                 current.customCategory != (if (initType == ReceiptType.MISC) initialReceipt.customCategory.trim() else "") ||
+                current.prescriptionCategory != initRxCat ||
+                current.warrantyLifetime != initWarrantyLifetime ||
+                current.warrantyMonths != initWarrantyMonths ||
+                current.warrantyExpiryDate != initWarrantyExpiry ||
+                current.warrantyProduct != initWarrantyProduct ||
+                current.warrantySerial != initWarrantySerial ||
                 current.notes != initialReceipt.notes.trim() ||
                 current.fuelUnit != initFuelUnit.wireValue ||
                 current.distanceUnit != initDistUnit.wireValue ||
@@ -587,24 +743,28 @@ fun ReceiptEditorScreen(
                     }
                 }
 
-                // Saved Receipt Photo Copy
+                // Saved Receipt Photo Copies (up to 5 photos via camera or gallery)
                 ReceiptPhotoCard(
-                    imageBytes = currentImageBytes,
+                    photos = photos.toList(),
                     isLoading = isLoadingImage,
-                    onViewFull = { if (currentImageBytes != null) showFullPhoto = true },
-                    onAttachOrReplace = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
+                    maxPhotos = MAX_RECEIPT_PHOTOS,
+                    onTakePhoto = { replaceIdx -> launchCamera(replaceIdx) },
+                    onPickFromGallery = { replaceIdx -> launchGallery(replaceIdx) },
+                    onViewPhoto = { idx ->
+                        if (idx in photos.indices) {
+                            fullPhotoInitialIndex = idx
+                            showFullPhoto = true
+                        }
                     },
-                    onRemove = {
-                        currentImageBytes = null
-                        pendingNewImageBytes = null
-                        imageRemoved = true
+                    onRemovePhoto = { idx ->
+                        if (idx in photos.indices) {
+                            photos.removeAt(idx)
+                            photosModified = true
+                        }
                     }
                 )
 
-                // Category Selector (wrapping FlowRow so all 5 categories stay legible)
+                // Category Selector (wrapping FlowRow so all 6 categories stay legible)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -616,6 +776,7 @@ fun ReceiptEditorScreen(
                             ReceiptType.GROCERY -> Triple(Icons.Rounded.ShoppingBasket, GrocerySageSoft, GrocerySage)
                             ReceiptType.TRANSIT -> Triple(Icons.Rounded.DirectionsTransit, TransitBlueSoft, TransitBlue)
                             ReceiptType.PRESCRIPTION -> Triple(Icons.Rounded.Medication, RxVioletSoft, RxViolet)
+                            ReceiptType.WARRANTY -> Triple(Icons.Rounded.Shield, WarrantyTealSoft, WarrantyTeal)
                             ReceiptType.MISC -> Triple(Icons.Rounded.Category, MiscSlateSoft, MiscSlate)
                         }
                         FilterChip(
@@ -642,6 +803,296 @@ fun ReceiptEditorScreen(
                             ),
                             modifier = Modifier.testTag("type_segment_${type.wireValue.lowercase()}")
                         )
+                    }
+                }
+
+                // Prescription Type Card (Pharmacy vs Eye Care)
+                if (receiptType == ReceiptType.PRESCRIPTION) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    if (prescriptionCategory == PrescriptionCategory.EYE_CARE) Icons.Rounded.Visibility else Icons.Rounded.Medication,
+                                    contentDescription = null,
+                                    tint = if (prescriptionCategory == PrescriptionCategory.EYE_CARE) EyeCareIndigo else RxViolet,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Prescription Type",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (prescriptionCategory == PrescriptionCategory.EYE_CARE) EyeCareIndigo else RxViolet
+                                )
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = prescriptionCategory == PrescriptionCategory.PHARMACY,
+                                    onClick = { prescriptionCategory = PrescriptionCategory.PHARMACY },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Medication, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    label = { Text("Pharmacy (Rx)") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = RxVioletSoft,
+                                        selectedLabelColor = RxViolet,
+                                        selectedLeadingIconColor = RxViolet
+                                    ),
+                                    modifier = Modifier.testTag("editor_rx_cat_pharmacy")
+                                )
+                                FilterChip(
+                                    selected = prescriptionCategory == PrescriptionCategory.EYE_CARE,
+                                    onClick = { prescriptionCategory = PrescriptionCategory.EYE_CARE },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    label = { Text("Eye Care (Vision)") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = EyeCareIndigoSoft,
+                                        selectedLabelColor = EyeCareIndigo,
+                                        selectedLeadingIconColor = EyeCareIndigo
+                                    ),
+                                    modifier = Modifier.testTag("editor_rx_cat_eye_care")
+                                )
+                            }
+                            Text(
+                                text = if (prescriptionCategory == PrescriptionCategory.EYE_CARE) {
+                                    "Use for eye doctor / optometrist exams, prescription glasses, frames, and contact lenses."
+                                } else {
+                                    "Use for pharmacy prescriptions, medications, and dispensing fees. Attach up to $MAX_RECEIPT_PHOTOS photos per claim."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // Warranty Details Card
+                if (receiptType == ReceiptType.WARRANTY) {
+                    val liveMonths = currentWarrantyTotalMonths()
+                    val cleanPurchase = sanitizeIsoDate(purchaseDate)
+                    val effectiveExpiry = if (warrantyLifetime) "" else {
+                        sanitizeOptionalIsoDate(warrantyExpiryDate).ifBlank {
+                            computeWarrantyExpiryDate(cleanPurchase, liveMonths)
+                        }
+                    }
+                    val previewStatus = evaluateWarrantyStatus(
+                        Receipt(
+                            receiptType = ReceiptType.WARRANTY.wireValue,
+                            purchaseDate = cleanPurchase,
+                            warrantyLifetime = warrantyLifetime,
+                            warrantyMonths = liveMonths,
+                            warrantyExpiryDate = effectiveExpiry
+                        )
+                    )
+                    val statusColors = when (previewStatus) {
+                        WarrantyStatus.ACTIVE -> WarrantyTealSoft to WarrantyTealDark
+                        WarrantyStatus.EXPIRING_SOON -> FuelAmberSoft to FuelAmber
+                        WarrantyStatus.EXPIRED -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+                        WarrantyStatus.LIFETIME -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                    }
+                    val daysLeft = if (!warrantyLifetime && effectiveExpiry.isNotBlank()) daysUntilWarrantyExpiry(effectiveExpiry) else null
+
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("editor_warranty_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = WarrantyTeal, modifier = Modifier.size(20.dp))
+                                    Text("Warranty Details", style = MaterialTheme.typography.titleSmall, color = WarrantyTeal)
+                                }
+                                Surface(shape = RoundedCornerShape(8.dp), color = statusColors.first) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            when (previewStatus) {
+                                                WarrantyStatus.EXPIRING_SOON, WarrantyStatus.EXPIRED -> Icons.Rounded.WarningAmber
+                                                else -> Icons.Rounded.VerifiedUser
+                                            },
+                                            contentDescription = null,
+                                            tint = statusColors.second,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = previewStatus.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = statusColors.second
+                                        )
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = warrantyProduct,
+                                onValueChange = { warrantyProduct = it.take(120) },
+                                label = { Text("Product / Covered Item") },
+                                placeholder = { Text("e.g. Samsung 65\" TV, Dyson Vacuum, Winter Tires") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("editor_warranty_product_input")
+                            )
+
+                            OutlinedTextField(
+                                value = warrantySerial,
+                                onValueChange = { warrantySerial = it.take(80) },
+                                label = { Text("Serial / Model # (optional)") },
+                                placeholder = { Text("e.g. SN-482910-A / Model QN65") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("editor_warranty_serial_input")
+                            )
+
+                            Text(
+                                text = "Warranty Duration",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                WARRANTY_DURATION_PRESETS.forEach { (label, presetMonths) ->
+                                    val selected = !warrantyLifetime && liveMonths == presetMonths
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = {
+                                            warrantyLifetime = false
+                                            warrantyYearsText = (presetMonths / 12).takeIf { it > 0 }?.toString().orEmpty()
+                                            warrantyMonthsText = (presetMonths % 12).takeIf { it > 0 }?.toString().orEmpty()
+                                            warrantyExpiryDate = computeWarrantyExpiryDate(cleanPurchase, presetMonths)
+                                        },
+                                        label = { Text(label) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = WarrantyTealSoft,
+                                            selectedLabelColor = WarrantyTealDark
+                                        ),
+                                        modifier = Modifier.testTag("editor_warranty_preset_${presetMonths}m")
+                                    )
+                                }
+                                FilterChip(
+                                    selected = warrantyLifetime,
+                                    onClick = {
+                                        warrantyLifetime = true
+                                        warrantyYearsText = ""
+                                        warrantyMonthsText = ""
+                                        warrantyExpiryDate = ""
+                                    },
+                                    label = { Text("Lifetime") },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = WarrantyTealSoft,
+                                        selectedLabelColor = WarrantyTealDark
+                                    ),
+                                    modifier = Modifier.testTag("editor_warranty_preset_lifetime")
+                                )
+                            }
+
+                            if (!warrantyLifetime) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedTextField(
+                                        value = warrantyYearsText,
+                                        onValueChange = { raw ->
+                                            warrantyYearsText = raw.filter(Char::isDigit).take(2)
+                                            val m = currentWarrantyTotalMonths()
+                                            warrantyExpiryDate = if (m > 0) computeWarrantyExpiryDate(cleanPurchase, m) else ""
+                                        },
+                                        label = { Text("Years") },
+                                        placeholder = { Text("0") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("editor_warranty_years_input")
+                                    )
+                                    OutlinedTextField(
+                                        value = warrantyMonthsText,
+                                        onValueChange = { raw ->
+                                            warrantyMonthsText = raw.filter(Char::isDigit).take(3)
+                                            val m = currentWarrantyTotalMonths()
+                                            warrantyExpiryDate = if (m > 0) computeWarrantyExpiryDate(cleanPurchase, m) else ""
+                                        },
+                                        label = { Text("Months") },
+                                        placeholder = { Text("0") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("editor_warranty_months_input")
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = { showWarrantyExpiryPicker = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("editor_warranty_expiry_button")
+                                ) {
+                                    Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    val label = if (effectiveExpiry.isNotBlank()) {
+                                        val suffix = when {
+                                            daysLeft == null -> ""
+                                            daysLeft < 0L -> " (expired ${-daysLeft}d ago)"
+                                            daysLeft == 0L -> " (expires today)"
+                                            else -> " (${daysLeft}d left)"
+                                        }
+                                        "Expires: ${formatDisplayDate(effectiveExpiry)}$suffix"
+                                    } else {
+                                        "Set Warranty Expiry Date"
+                                    }
+                                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            } else {
+                                Text(
+                                    text = "Lifetime coverage — no expiration date. Keep receipt photo(s) safe before paper fades.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -969,7 +1420,12 @@ fun ReceiptEditorScreen(
                                         ReceiptType.GAS -> "Fuel Station Name *"
                                         ReceiptType.GROCERY -> "Store Name *"
                                         ReceiptType.TRANSIT -> "Transit Provider *"
-                                        ReceiptType.PRESCRIPTION -> "Pharmacy / Clinic Name *"
+                                        ReceiptType.PRESCRIPTION -> if (prescriptionCategory == PrescriptionCategory.EYE_CARE) {
+                                            "Clinic / Optical Store *"
+                                        } else {
+                                            "Pharmacy / Clinic Name *"
+                                        }
+                                        ReceiptType.WARRANTY -> "Retailer / Store Name *"
                                         ReceiptType.MISC -> "Merchant / Payee Name *"
                                     }
                                 )
@@ -980,7 +1436,12 @@ fun ReceiptEditorScreen(
                                         ReceiptType.GAS -> "Petro-Canada, Shell…"
                                         ReceiptType.GROCERY -> "Superstore, Costco…"
                                         ReceiptType.TRANSIT -> "TransLink, BC Ferries, Yellow Cab…"
-                                        ReceiptType.PRESCRIPTION -> "Shoppers Drug Mart, London Drugs, Rexall…"
+                                        ReceiptType.PRESCRIPTION -> if (prescriptionCategory == PrescriptionCategory.EYE_CARE) {
+                                            "FYidoctors, Clearly, LensCrafters, Costco Optical…"
+                                        } else {
+                                            "Shoppers Drug Mart, London Drugs, Rexall…"
+                                        }
+                                        ReceiptType.WARRANTY -> "Best Buy, Costco, Home Depot, Apple…"
                                         ReceiptType.MISC -> "Home Depot, Cactus Club, Vet Clinic…"
                                     }
                                 )
@@ -1594,34 +2055,47 @@ fun ReceiptEditorScreen(
                     }
                 }
 
-                // Grocery / Transit / Prescription / Misc Line Items Section
+                // Grocery / Transit / Prescription / Warranty / Misc Line Items Section
                 if (
                     receiptType == ReceiptType.GROCERY ||
                     receiptType == ReceiptType.TRANSIT ||
                     receiptType == ReceiptType.PRESCRIPTION ||
+                    receiptType == ReceiptType.WARRANTY ||
                     receiptType == ReceiptType.MISC ||
                     lineItems.isNotEmpty()
                 ) {
                     val itemsTint = when (receiptType) {
                         ReceiptType.TRANSIT -> TransitBlue
-                        ReceiptType.PRESCRIPTION -> RxViolet
+                        ReceiptType.PRESCRIPTION -> if (prescriptionCategory == PrescriptionCategory.EYE_CARE) EyeCareIndigo else RxViolet
+                        ReceiptType.WARRANTY -> WarrantyTeal
                         ReceiptType.MISC -> MiscSlate
                         else -> GrocerySage
                     }
                     val itemsIcon = when (receiptType) {
                         ReceiptType.TRANSIT -> Icons.Rounded.DirectionsTransit
-                        ReceiptType.PRESCRIPTION -> Icons.Rounded.Medication
+                        ReceiptType.PRESCRIPTION -> if (prescriptionCategory == PrescriptionCategory.EYE_CARE) Icons.Rounded.Visibility else Icons.Rounded.Medication
+                        ReceiptType.WARRANTY -> Icons.Rounded.Shield
                         ReceiptType.MISC -> Icons.Rounded.Category
                         else -> Icons.Rounded.ShoppingBasket
                     }
                     val sectionTitle = when (receiptType) {
                         ReceiptType.TRANSIT -> "Fares & Tickets (${lineItems.size})"
-                        ReceiptType.PRESCRIPTION -> "Medications & Rx Items (${lineItems.size})"
+                        ReceiptType.PRESCRIPTION -> if (prescriptionCategory == PrescriptionCategory.EYE_CARE) {
+                            "Vision & Optical Items (${lineItems.size})"
+                        } else {
+                            "Medications & Rx Items (${lineItems.size})"
+                        }
+                        ReceiptType.WARRANTY -> "Covered Items & Add-ons (${lineItems.size})"
                         else -> "Line Items (${lineItems.size})"
                     }
                     val emptyHint = when (receiptType) {
                         ReceiptType.TRANSIT -> "Optional: break down Compass loads, ferry passenger/vehicle fares, or taxi charges."
-                        ReceiptType.PRESCRIPTION -> "Optional: break down Rx numbers, DINs, medications, or dispensing fees for tax claims."
+                        ReceiptType.PRESCRIPTION -> if (prescriptionCategory == PrescriptionCategory.EYE_CARE) {
+                            "Optional: break down eye exam fees, contact lens boxes, frames, lenses, or coatings."
+                        } else {
+                            "Optional: break down Rx numbers, DINs, medications, or dispensing fees for tax claims."
+                        }
+                        ReceiptType.WARRANTY -> "Optional: list product, protection plan, or accessories covered by this receipt."
                         ReceiptType.MISC -> "Optional: break down individual items or services on this receipt."
                         else -> "No line items yet. Add items manually or scan a grocery receipt photo."
                     }
@@ -1768,7 +2242,12 @@ fun ReceiptEditorScreen(
                                 Text(
                                     when (receiptType) {
                                         ReceiptType.TRANSIT -> "Notes (route, zone, sailing, pickup/drop-off)"
-                                        ReceiptType.PRESCRIPTION -> "Notes (Rx #, patient name, tax year)"
+                                        ReceiptType.PRESCRIPTION -> if (prescriptionCategory == PrescriptionCategory.EYE_CARE) {
+                                            "Notes (OD/OS power, patient, insurance, tax year)"
+                                        } else {
+                                            "Notes (Rx #, patient name, tax year)"
+                                        }
+                                        ReceiptType.WARRANTY -> "Notes (claim instructions, coverage exclusions, policy #)"
                                         else -> "Notes (optional)"
                                     }
                                 )
@@ -1778,7 +2257,14 @@ fun ReceiptEditorScreen(
                                     { Text("e.g. Tsawwassen–Swartz Bay, Zone 2 SkyTrain, YVR taxi") }
                                 }
                                 ReceiptType.PRESCRIPTION -> {
-                                    { Text("e.g. Rx #482910 • Patient: Alex • Tax deductible") }
+                                    if (prescriptionCategory == PrescriptionCategory.EYE_CARE) {
+                                        { Text("e.g. Eye exam + 6-pack contacts • Patient: Alex • Tax deductible") }
+                                    } else {
+                                        { Text("e.g. Rx #482910 • Patient: Alex • Tax deductible") }
+                                    }
+                                }
+                                ReceiptType.WARRANTY -> {
+                                    { Text("e.g. 2-year manufacturer warranty • Register at brand website") }
                                 }
                                 else -> null
                             },
@@ -1824,7 +2310,7 @@ fun ReceiptEditorScreen(
                                         validHouseholdIds = validHouseholdIds,
                                         activeHouseholdId = activeHouseholdId
                                     )
-                                    onSave(candidate, pendingNewImageBytes, imageRemoved, resolvedDest, additionalCopyTargetScopes)
+                                    onSave(candidate, photos.toList(), photosModified, resolvedDest, additionalCopyTargetScopes)
                                 }
                             }
                         },
@@ -1858,7 +2344,14 @@ fun ReceiptEditorScreen(
                         val millis = datePickerState.selectedDateMillis
                         if (millis != null) {
                             val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-                            purchaseDate = fmt.format(Date(millis))
+                            val newDate = fmt.format(Date(millis))
+                            purchaseDate = newDate
+                            if (receiptType == ReceiptType.WARRANTY && !warrantyLifetime) {
+                                val m = currentWarrantyTotalMonths()
+                                if (m > 0) {
+                                    warrantyExpiryDate = computeWarrantyExpiryDate(newDate, m)
+                                }
+                            }
                         }
                         showDatePicker = false
                     }
@@ -1866,6 +2359,26 @@ fun ReceiptEditorScreen(
             },
             dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancel") } }
         ) { DatePicker(state = datePickerState) }
+    }
+
+    if (showWarrantyExpiryPicker) {
+        val expiryPickerState = rememberDatePickerState()
+        DatePickerDialog(
+            onDismissRequest = { showWarrantyExpiryPicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val millis = expiryPickerState.selectedDateMillis
+                        if (millis != null) {
+                            val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+                            warrantyExpiryDate = fmt.format(Date(millis))
+                        }
+                        showWarrantyExpiryPicker = false
+                    }
+                ) { Text("Select") }
+            },
+            dismissButton = { TextButton(onClick = { showWarrantyExpiryPicker = false }) { Text("Cancel") } }
+        ) { DatePicker(state = expiryPickerState) }
     }
 
     if (showDeleteConfirm) {
@@ -1926,12 +2439,203 @@ fun ReceiptEditorScreen(
         )
     }
 
-    val fullBytes = currentImageBytes
-    if (showFullPhoto && fullBytes != null) {
+    if (showFullPhoto && photos.isNotEmpty()) {
         FullScreenReceiptPhotoDialog(
-            imageBytes = fullBytes,
+            photos = photos.toList(),
+            initialIndex = fullPhotoInitialIndex,
             title = merchantName.ifBlank { "Receipt Copy" },
             onDismiss = { showFullPhoto = false }
+        )
+    }
+
+    // Prompt when user adds an extra photo (slots 2-5): Attach only vs Scan & Append
+    val extraChoice = pendingExtraPhotoChoice
+    if (extraChoice != null) {
+        AlertDialog(
+            onDismissRequest = { pendingExtraPhotoChoice = null },
+            title = { Text("Extra Photo Attached") },
+            text = {
+                Text("Photo #${photos.size} has been added to this receipt. Would you like to keep it as a photo copy only, or scan it with AI to append items and notes?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val targetUri = extraChoice.first
+                        pendingExtraPhotoChoice = null
+                        isScanningExtraPhoto = true
+                        onScanExtraPhoto(targetUri) { res ->
+                            isScanningExtraPhoto = false
+                            res.onSuccess { extracted ->
+                                pendingExtraScanResult = extracted
+                            }.onFailure { err ->
+                                onMessage(err.localizedMessage ?: "AI scan failed. Photo is still attached.")
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("extra_photo_scan_append_button")
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Scan & Append")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingExtraPhotoChoice = null },
+                    modifier = Modifier.testTag("extra_photo_attach_only_button")
+                ) {
+                    Text("Attach Photo Only")
+                }
+            }
+        )
+    }
+
+    if (isScanningExtraPhoto) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Scanning Extra Photo…") },
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                    Text("Extracting items, notes & amounts to merge with this receipt.")
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
+    // Confirmation dialog before merging extra-photo AI scan into current receipt
+    val scannedExtra = pendingExtraScanResult
+    if (scannedExtra != null) {
+        var appendItems by remember(scannedExtra) { mutableStateOf(scannedExtra.lineItems.isNotEmpty()) }
+        var appendNotes by remember(scannedExtra) { mutableStateOf(true) }
+        var addTotals by remember(scannedExtra) { mutableStateOf(false) }
+        val extraNotePreview = remember(scannedExtra) {
+            buildList {
+                if (scannedExtra.merchantName.isNotBlank() && !scannedExtra.merchantName.equals(merchantName.trim(), ignoreCase = true)) {
+                    add("Extra photo: ${scannedExtra.merchantName}")
+                }
+                if (scannedExtra.notes.isNotBlank()) add(scannedExtra.notes.trim())
+                if (scannedExtra.warrantyProduct.isNotBlank()) add("Product: ${scannedExtra.warrantyProduct}")
+                if (scannedExtra.warrantySerial.isNotBlank()) add("Serial/Model: ${scannedExtra.warrantySerial}")
+                if (scannedExtra.warrantyMonths > 0) add("Warranty: ${formatWarrantyTerm(scannedExtra.warrantyMonths, scannedExtra.warrantyLifetime)}")
+            }.joinToString(" • ")
+        }
+
+        AlertDialog(
+            onDismissRequest = { pendingExtraScanResult = null },
+            title = { Text("Merge Scanned Details?") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Choose what to append from this extra photo. Totals are unchecked by default to avoid double-counting.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (scannedExtra.lineItems.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Checkbox(
+                                checked = appendItems,
+                                onCheckedChange = { appendItems = it }
+                            )
+                            Text(
+                                text = "Append line items (${scannedExtra.lineItems.size})",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                    if (extraNotePreview.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Checkbox(
+                                checked = appendNotes,
+                                onCheckedChange = { appendNotes = it }
+                            )
+                            Column(modifier = Modifier.padding(top = 10.dp)) {
+                                Text("Append notes / Rx / serial details", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = extraNotePreview.take(180),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    if (scannedExtra.total > 0.0 || scannedExtra.subtotal > 0.0 || scannedExtra.tax > 0.0) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Checkbox(
+                                checked = addTotals,
+                                onCheckedChange = { addTotals = it }
+                            )
+                            Column(modifier = Modifier.padding(top = 10.dp)) {
+                                Text(
+                                    text = "Add scanned total (+${formatCurrency(scannedExtra.total)})",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "Subtotal ${formatCurrency(scannedExtra.subtotal)} • Tax ${formatCurrency(scannedExtra.tax)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (appendItems && scannedExtra.lineItems.isNotEmpty()) {
+                            val remaining = (100 - lineItems.size).coerceAtLeast(0)
+                            lineItems.addAll(scannedExtra.lineItems.take(remaining))
+                        }
+                        if (appendNotes && extraNotePreview.isNotBlank()) {
+                            val combined = if (notes.isBlank()) extraNotePreview else "${notes.trim()}\n$extraNotePreview"
+                            notes = combined.take(500)
+                        }
+                        if (warrantyProduct.isBlank() && scannedExtra.warrantyProduct.isNotBlank()) {
+                            warrantyProduct = scannedExtra.warrantyProduct.take(120)
+                        }
+                        if (warrantySerial.isBlank() && scannedExtra.warrantySerial.isNotBlank()) {
+                            warrantySerial = scannedExtra.warrantySerial.take(80)
+                        }
+                        if (addTotals) {
+                            val newSub = ((subtotalText.toDoubleOrNull() ?: 0.0) + scannedExtra.subtotal).roundCurrency(2)
+                            val newTax = ((taxText.toDoubleOrNull() ?: 0.0) + scannedExtra.tax).roundCurrency(2)
+                            val newTot = ((totalText.toDoubleOrNull() ?: 0.0) + scannedExtra.total).roundCurrency(2)
+                            if (newSub > 0.0) subtotalText = formatPlainDecimal(newSub)
+                            if (newTax > 0.0) taxText = formatPlainDecimal(newTax)
+                            if (newTot > 0.0) totalText = formatPlainDecimal(newTot)
+                        }
+                        pendingExtraScanResult = null
+                        onMessage("Merged selected details from extra photo")
+                    },
+                    modifier = Modifier.testTag("extra_photo_merge_confirm_button")
+                ) {
+                    Text("Merge Selected")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingExtraScanResult = null }) {
+                    Text("Keep Photo Only")
+                }
+            }
         )
     }
 }

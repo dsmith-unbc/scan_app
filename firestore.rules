@@ -25,8 +25,9 @@ service cloud.firestore {
     function isValidReceipt(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.merchantName is string && data.merchantName.size() >= 1 && data.merchantName.size() <= 120 &&
-             data.receiptType in ['GAS', 'GROCERY', 'TRANSIT', 'PRESCRIPTION', 'MISC'] &&
+             data.receiptType in ['GAS', 'GROCERY', 'TRANSIT', 'PRESCRIPTION', 'MISC', 'WARRANTY'] &&
              (!('customCategory' in data) || (data.customCategory is string && data.customCategory.size() <= 60)) &&
+             (!('prescriptionCategory' in data) || data.prescriptionCategory in ['', 'PHARMACY', 'EYE_CARE']) &&
              data.purchaseDate is string && data.purchaseDate.size() == 10 &&
              data.purchaseDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
              data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 100000 &&
@@ -57,6 +58,12 @@ service cloud.firestore {
              (!('country' in data) || (data.country is string && data.country.size() <= 60)) &&
              (!('distanceTraveled' in data) || (data.distanceTraveled is number && data.distanceTraveled >= 0 && data.distanceTraveled <= 50000)) &&
              (!('hasImage' in data) || data.hasImage is bool) &&
+             (!('imageCount' in data) || (data.imageCount is int && data.imageCount >= 0 && data.imageCount <= 5)) &&
+             (!('warrantyMonths' in data) || (data.warrantyMonths is int && data.warrantyMonths >= 0 && data.warrantyMonths <= 1200)) &&
+             (!('warrantyLifetime' in data) || data.warrantyLifetime is bool) &&
+             (!('warrantyExpiryDate' in data) || (data.warrantyExpiryDate is string && (data.warrantyExpiryDate.size() == 0 || (data.warrantyExpiryDate.size() == 10 && data.warrantyExpiryDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))) &&
+             (!('warrantyProduct' in data) || (data.warrantyProduct is string && data.warrantyProduct.size() <= 120)) &&
+             (!('warrantySerial' in data) || (data.warrantySerial is string && data.warrantySerial.size() <= 80)) &&
              (!('groupIds' in data) || (data.groupIds is list && data.groupIds.size() <= 20 && (data.groupIds.size() == 0 || data.groupIds[0] is string))) &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
@@ -117,8 +124,15 @@ service cloud.firestore {
         'country',
         'distanceTraveled',
         'hasImage',
+        'imageCount',
         'groupIds',
         'customCategory',
+        'prescriptionCategory',
+        'warrantyMonths',
+        'warrantyLifetime',
+        'warrantyExpiryDate',
+        'warrantyProduct',
+        'warrantySerial',
         'createdAt',
         'updatedAt'
       ];
@@ -154,8 +168,15 @@ service cloud.firestore {
         'country',
         'distanceTraveled',
         'hasImage',
+        'imageCount',
         'groupIds',
         'customCategory',
+        'prescriptionCategory',
+        'warrantyMonths',
+        'warrantyLifetime',
+        'warrantyExpiryDate',
+        'warrantyProduct',
+        'warrantySerial',
         'updatedAt'
       ];
     }
@@ -372,6 +393,7 @@ service cloud.firestore {
              (!('defaultTransitTargets' in data) || isValidTargetList(data.defaultTransitTargets)) &&
              (!('defaultPrescriptionTargets' in data) || isValidTargetList(data.defaultPrescriptionTargets)) &&
              (!('defaultMiscTargets' in data) || isValidTargetList(data.defaultMiscTargets)) &&
+             (!('defaultWarrantyTargets' in data) || isValidTargetList(data.defaultWarrantyTargets)) &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
     }
@@ -388,6 +410,7 @@ service cloud.firestore {
         'defaultTransitTargets',
         'defaultPrescriptionTargets',
         'defaultMiscTargets',
+        'defaultWarrantyTargets',
         'createdAt',
         'updatedAt'
       ];
@@ -420,6 +443,7 @@ service cloud.firestore {
                          'defaultTransitTargets',
                          'defaultPrescriptionTargets',
                          'defaultMiscTargets',
+                         'defaultWarrantyTargets',
                          'updatedAt'
                        ]);
 

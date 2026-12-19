@@ -8,6 +8,9 @@ import com.example.data.ReceiptLineItem
 import com.example.data.ReceiptType
 import com.example.data.Vehicle
 import com.example.data.computeVehicleStats
+import com.example.data.computeWarrantyExpiryDate
+import com.example.data.evaluateWarrantyStatus
+import com.example.data.formatWarrantyTerm
 import com.example.data.todayIsoDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,14 +23,15 @@ import java.util.zip.ZipOutputStream
 
 /**
  * Zero-dependency pure-Kotlin Office Open XML (.xlsx) workbook generator.
- * Produces a styled 7-sheet Excel workbook:
+ * Produces a styled 8-sheet Excel workbook:
  *   1. All Receipts (currency formatting, location, vehicle, buyer, card last 4, SUM formulas)
  *   2. Gas Log (native units + normalized $/L & $/gal, odometer, vehicle, location, AVERAGEIF)
  *   3. Grocery Items (itemized products with season, buyer, card last 4, location, SUM formula)
  *   4. Garage Summary (per-vehicle gas cost, distance km/mi, volume L/gal, avg price, L/100km & MPG)
  *   5. Transit Log (TransLink, bus, taxi, BC Ferries fares, location, route notes, SUM formulas)
- *   6. Prescriptions (Tax) (tax year, pharmacy, patient/buyer, Rx details, annual totals)
+ *   6. Prescriptions (Tax) (tax year, Pharmacy/Eye Care, clinic, patient/buyer, Rx details, annual totals)
  *   7. Miscellaneous (custom category, merchant, buyer, location, notes & totals)
+ *   8. Warranties (purchase date, store, product, serial/model, term, expiry, status, photos & totals)
  */
 object ExcelExporter {
 
@@ -81,6 +85,7 @@ object ExcelExporter {
         val gasReceipts = sorted.filter { it.parsedType == ReceiptType.GAS }
         val transitReceipts = sorted.filter { it.parsedType == ReceiptType.TRANSIT }
         val prescriptionReceipts = sorted.filter { it.parsedType == ReceiptType.PRESCRIPTION }
+        val warrantyReceipts = sorted.filter { it.parsedType == ReceiptType.WARRANTY }
         val miscReceipts = sorted.filter { it.parsedType == ReceiptType.MISC }
         val groceryItems = sorted
             .filter { it.parsedType == ReceiptType.GROCERY }
@@ -101,6 +106,7 @@ object ExcelExporter {
             zip.writeTextEntry("xl/worksheets/sheet5.xml", buildTransitSheet(transitReceipts))
             zip.writeTextEntry("xl/worksheets/sheet6.xml", buildPrescriptionsSheet(prescriptionReceipts))
             zip.writeTextEntry("xl/worksheets/sheet7.xml", buildMiscSheet(miscReceipts))
+            zip.writeTextEntry("xl/worksheets/sheet8.xml", buildWarrantiesSheet(warrantyReceipts))
         }
     }
 
@@ -171,10 +177,10 @@ object ExcelExporter {
                 }
             }
 
-            val typeDisplay = if (r.parsedType == ReceiptType.MISC && r.customCategory.isNotBlank()) {
-                "Misc (${r.customCategory})"
-            } else {
-                r.parsedType.displayLabel
+            val typeDisplay = when {
+                r.parsedType == ReceiptType.MISC && r.customCategory.isNotBlank() -> "Misc (${r.customCategory})"
+                r.parsedType == ReceiptType.PRESCRIPTION && r.isEyeCare -> "Prescriptions (Eye Care)"
+                else -> r.parsedType.displayLabel
             }
 
             val cells = listOf(
@@ -667,16 +673,16 @@ object ExcelExporter {
         append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
         append("""<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>""")
         append("""<cols>""")
-        val widths = listOf(13, 10, 26, 16, 11, 12, 12, 12, 16, 16, 15, 14, 32, 11)
+        val widths = listOf(13, 10, 12, 26, 16, 11, 12, 12, 12, 16, 16, 15, 14, 32, 11)
         widths.forEachIndexed { idx, w ->
             append("""<col min="${idx + 1}" max="${idx + 1}" width="$w" customWidth="1"/>""")
         }
         append("""</cols><sheetData>""")
 
         val headers = listOf(
-            "Date", "Tax Year", "Pharmacy / Clinic", "Patient / Buyer", "Card Last 4",
+            "Date", "Tax Year", "Category", "Pharmacy / Clinic", "Patient / Buyer", "Card Last 4",
             "Subtotal", "Tax", "Total Paid", "Payment", "Region", "Province / State",
-            "Country", "Rx Details / Notes", "Source"
+            "Country", "Rx / Vision Details / Notes", "Source"
         )
         append(rowXml(1, headers.mapIndexed { i, h -> strCell(colName(i), 1, h, 1) }, height = 24.0))
 
@@ -699,18 +705,19 @@ object ExcelExporter {
                     listOf(
                         strCell("A", rowNum, r.purchaseDate, sText),
                         strCell("B", rowNum, r.yearString, sText),
-                        strCell("C", rowNum, r.merchantName, sText),
-                        strCell("D", rowNum, buyerLabel, sText),
-                        strCell("E", rowNum, r.cardLast4, sText),
-                        numCell("F", rowNum, r.subtotal, sCurr),
-                        numCell("G", rowNum, r.tax, sCurr),
-                        numCell("H", rowNum, r.total, sCurr),
-                        strCell("I", rowNum, r.paymentMethod, sText),
-                        strCell("J", rowNum, r.region, sText),
-                        strCell("K", rowNum, r.provinceState, sText),
-                        strCell("L", rowNum, r.country, sText),
-                        strCell("M", rowNum, r.notes, sText),
-                        strCell("N", rowNum, if (r.source == "AI_SCAN") "AI Scan" else "Manual", sText)
+                        strCell("C", rowNum, r.parsedPrescriptionCategory.displayLabel, sText),
+                        strCell("D", rowNum, r.merchantName, sText),
+                        strCell("E", rowNum, buyerLabel, sText),
+                        strCell("F", rowNum, r.cardLast4, sText),
+                        numCell("G", rowNum, r.subtotal, sCurr),
+                        numCell("H", rowNum, r.tax, sCurr),
+                        numCell("I", rowNum, r.total, sCurr),
+                        strCell("J", rowNum, r.paymentMethod, sText),
+                        strCell("K", rowNum, r.region, sText),
+                        strCell("L", rowNum, r.provinceState, sText),
+                        strCell("M", rowNum, r.country, sText),
+                        strCell("N", rowNum, r.notes, sText),
+                        strCell("O", rowNum, if (r.source == "AI_SCAN") "AI Scan" else "Manual", sText)
                     )
                 )
             )
@@ -725,18 +732,19 @@ object ExcelExporter {
                     listOf(
                         strCell("A", totalRow, "TAX TOTAL", 6),
                         strCell("B", totalRow, "", 6),
-                        strCell("C", totalRow, "${prescriptionReceipts.size} Rx receipts", 6),
-                        strCell("D", totalRow, "", 6),
+                        strCell("C", totalRow, "", 6),
+                        strCell("D", totalRow, "${prescriptionReceipts.size} Rx / Vision receipts", 6),
                         strCell("E", totalRow, "", 6),
-                        formulaCell("F", totalRow, "SUM(F2:F$lastDataRow)", prescriptionReceipts.sumOf { it.subtotal }, 7),
-                        formulaCell("G", totalRow, "SUM(G2:G$lastDataRow)", prescriptionReceipts.sumOf { it.tax }, 7),
-                        formulaCell("H", totalRow, "SUM(H2:H$lastDataRow)", prescriptionReceipts.sumOf { it.total }, 7),
-                        strCell("I", totalRow, "", 6),
+                        strCell("F", totalRow, "", 6),
+                        formulaCell("G", totalRow, "SUM(G2:G$lastDataRow)", prescriptionReceipts.sumOf { it.subtotal }, 7),
+                        formulaCell("H", totalRow, "SUM(H2:H$lastDataRow)", prescriptionReceipts.sumOf { it.tax }, 7),
+                        formulaCell("I", totalRow, "SUM(I2:I$lastDataRow)", prescriptionReceipts.sumOf { it.total }, 7),
                         strCell("J", totalRow, "", 6),
                         strCell("K", totalRow, "", 6),
                         strCell("L", totalRow, "", 6),
                         strCell("M", totalRow, "", 6),
-                        strCell("N", totalRow, "", 6)
+                        strCell("N", totalRow, "", 6),
+                        strCell("O", totalRow, "", 6)
                     ),
                     height = 22.0
                 )
@@ -745,7 +753,7 @@ object ExcelExporter {
 
         append("""</sheetData>""")
         if (prescriptionReceipts.isNotEmpty()) {
-            append("""<autoFilter ref="A1:N$lastDataRow"/>""")
+            append("""<autoFilter ref="A1:O$lastDataRow"/>""")
         }
         append("""</worksheet>""")
     }
@@ -840,6 +848,94 @@ object ExcelExporter {
         append("""</worksheet>""")
     }
 
+    private fun buildWarrantiesSheet(warrantyReceipts: List<Receipt>): String = buildString {
+        append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+        append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+        append("""<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>""")
+        append("""<cols>""")
+        val widths = listOf(13, 24, 26, 18, 12, 13, 15, 13, 8, 16, 11, 32)
+        widths.forEachIndexed { idx, w ->
+            append("""<col min="${idx + 1}" max="${idx + 1}" width="$w" customWidth="1"/>""")
+        }
+        append("""</cols><sheetData>""")
+
+        val headers = listOf(
+            "Purchase Date", "Store / Merchant", "Product / Item", "Serial / Model #",
+            "Term", "Expiry Date", "Status", "Total Paid", "Photos", "Buyer", "Card Last 4", "Notes"
+        )
+        append(rowXml(1, headers.mapIndexed { i, h -> strCell(colName(i), 1, h, 1) }, height = 24.0))
+
+        warrantyReceipts.forEachIndexed { idx, r ->
+            val rowNum = idx + 2
+            val alt = idx % 2 == 1
+            val sText = if (alt) 10 else 0
+            val sCurr = if (alt) 11 else 2
+            val sInt = if (alt) 14 else 5
+            val buyerLabel = buildString {
+                if (r.buyerInitials.isNotBlank()) append(r.buyerInitials)
+                if (r.buyerName.isNotBlank()) {
+                    if (isNotEmpty()) append(" ")
+                    append(r.buyerName)
+                }
+            }
+            val effectiveExpiry = if (r.warrantyLifetime) "Lifetime" else {
+                r.warrantyExpiryDate.ifBlank { computeWarrantyExpiryDate(r.purchaseDate, r.warrantyMonths) }
+            }
+            val statusLabel = evaluateWarrantyStatus(r).label
+
+            append(
+                rowXml(
+                    rowNum,
+                    listOf(
+                        strCell("A", rowNum, r.purchaseDate, sText),
+                        strCell("B", rowNum, r.merchantName, sText),
+                        strCell("C", rowNum, r.warrantyProduct, sText),
+                        strCell("D", rowNum, r.warrantySerial, sText),
+                        strCell("E", rowNum, formatWarrantyTerm(r.warrantyMonths, r.warrantyLifetime), sText),
+                        strCell("F", rowNum, effectiveExpiry, sText),
+                        strCell("G", rowNum, statusLabel, sText),
+                        numCell("H", rowNum, r.total, sCurr),
+                        numCell("I", rowNum, r.effectiveImageCount.toDouble(), sInt),
+                        strCell("J", rowNum, buyerLabel, sText),
+                        strCell("K", rowNum, r.cardLast4, sText),
+                        strCell("L", rowNum, r.notes, sText)
+                    )
+                )
+            )
+        }
+
+        val lastDataRow = warrantyReceipts.size + 1
+        if (warrantyReceipts.isNotEmpty()) {
+            val totalRow = lastDataRow + 1
+            append(
+                rowXml(
+                    totalRow,
+                    listOf(
+                        strCell("A", totalRow, "TOTAL", 6),
+                        strCell("B", totalRow, "${warrantyReceipts.size} warranties", 6),
+                        strCell("C", totalRow, "", 6),
+                        strCell("D", totalRow, "", 6),
+                        strCell("E", totalRow, "", 6),
+                        strCell("F", totalRow, "", 6),
+                        strCell("G", totalRow, "", 6),
+                        formulaCell("H", totalRow, "SUM(H2:H$lastDataRow)", warrantyReceipts.sumOf { it.total }, 7),
+                        formulaCell("I", totalRow, "SUM(I2:I$lastDataRow)", warrantyReceipts.sumOf { it.effectiveImageCount }.toDouble(), 18),
+                        strCell("J", totalRow, "", 6),
+                        strCell("K", totalRow, "", 6),
+                        strCell("L", totalRow, "", 6)
+                    ),
+                    height = 22.0
+                )
+            )
+        }
+
+        append("""</sheetData>""")
+        if (warrantyReceipts.isNotEmpty()) {
+            append("""<autoFilter ref="A1:L$lastDataRow"/>""")
+        }
+        append("""</worksheet>""")
+    }
+
     private fun rowXml(rowNum: Int, cells: List<String>, height: Double? = null): String {
         val hAttr = if (height != null) """ ht="$height" customHeight="1"""" else ""
         return """<row r="$rowNum"$hAttr>${cells.joinToString("")}</row>"""
@@ -894,6 +990,7 @@ object ExcelExporter {
   <Override PartName="/xl/worksheets/sheet5.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/worksheets/sheet6.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/worksheets/sheet7.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet8.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
 </Types>"""
 
@@ -912,6 +1009,7 @@ object ExcelExporter {
     <sheet name="Transit Log" sheetId="5" r:id="rId5"/>
     <sheet name="Prescriptions (Tax)" sheetId="6" r:id="rId6"/>
     <sheet name="Miscellaneous" sheetId="7" r:id="rId7"/>
+    <sheet name="Warranties" sheetId="8" r:id="rId8"/>
   </sheets>
 </workbook>"""
 
@@ -924,7 +1022,8 @@ object ExcelExporter {
   <Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet5.xml"/>
   <Relationship Id="rId6" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet6.xml"/>
   <Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet7.xml"/>
-  <Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet8.xml"/>
+  <Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>"""
 
     private fun stylesXml(): String = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

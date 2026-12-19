@@ -288,38 +288,27 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
                 val targetId = existingSnap?.id ?: r.id
                 val target = shared.collection("receipts").document(targetId)
                 if (existingSnap == null) {
-                    target.set(r.copy(groupIds = emptyList()).toCreateMap(uid)).await()
-                    if (r.hasImage) {
-                        val imgSnap = personal.collection("receiptImages").document(r.id).get().await()
-                        val b64 = imgSnap.getString("imageBase64")
-                        if (!b64.isNullOrBlank() && b64.length <= 650_000) {
-                            shared.collection("receiptImages").document(targetId).set(
+                    val slotCount = r.effectiveImageCount
+                    target.set(r.copy(groupIds = emptyList(), imageCount = slotCount, hasImage = slotCount > 0).toCreateMap(uid)).await()
+                    if (slotCount > 0) {
+                        copyReceiptImagesBetweenScopes(uid, personal, r.id, shared, targetId, slotCount)
+                    }
+                    copiedCount++
+                } else {
+                    val existingImgCount = (existingSnap.getLong("imageCount")?.toInt() ?: if (existingSnap.getBoolean("hasImage") == true) 1 else 0)
+                    val srcImgCount = r.effectiveImageCount
+                    if (srcImgCount > existingImgCount) {
+                        val copiedSlots = copyReceiptImagesBetweenScopes(uid, personal, r.id, shared, targetId, srcImgCount)
+                        if (copiedSlots > 0) {
+                            target.update(
                                 mapOf(
-                                    "userId" to uid,
-                                    "mimeType" to "image/jpeg",
-                                    "imageBase64" to b64,
-                                    "createdAt" to FieldValue.serverTimestamp(),
+                                    "hasImage" to true,
+                                    "imageCount" to copiedSlots,
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )
                             ).await()
+                            copiedCount++
                         }
-                    }
-                    copiedCount++
-                } else if (r.hasImage && !shared.collection("receiptImages").document(targetId).get().await().exists()) {
-                    val imgSnap = personal.collection("receiptImages").document(r.id).get().await()
-                    val b64 = imgSnap.getString("imageBase64")
-                    if (!b64.isNullOrBlank() && b64.length <= 650_000) {
-                        shared.collection("receiptImages").document(targetId).set(
-                            mapOf(
-                                "userId" to uid,
-                                "mimeType" to "image/jpeg",
-                                "imageBase64" to b64,
-                                "createdAt" to FieldValue.serverTimestamp(),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        ).await()
-                        target.update(mapOf("hasImage" to true, "updatedAt" to FieldValue.serverTimestamp())).await()
-                        copiedCount++
                     }
                 }
             }
@@ -376,38 +365,27 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
                 val targetId = existingSnap?.id ?: r.id
                 val target = personal.collection("receipts").document(targetId)
                 if (existingSnap == null) {
-                    target.set(r.copy(groupIds = emptyList()).toCreateMap(uid)).await()
-                    if (r.hasImage) {
-                        val imgSnap = shared.collection("receiptImages").document(r.id).get().await()
-                        val b64 = imgSnap.getString("imageBase64")
-                        if (!b64.isNullOrBlank() && b64.length <= 650_000) {
-                            personal.collection("receiptImages").document(targetId).set(
+                    val slotCount = r.effectiveImageCount
+                    target.set(r.copy(groupIds = emptyList(), imageCount = slotCount, hasImage = slotCount > 0).toCreateMap(uid)).await()
+                    if (slotCount > 0) {
+                        copyReceiptImagesBetweenScopes(uid, shared, r.id, personal, targetId, slotCount)
+                    }
+                    copiedCount++
+                } else {
+                    val existingImgCount = (existingSnap.getLong("imageCount")?.toInt() ?: if (existingSnap.getBoolean("hasImage") == true) 1 else 0)
+                    val srcImgCount = r.effectiveImageCount
+                    if (srcImgCount > existingImgCount) {
+                        val copiedSlots = copyReceiptImagesBetweenScopes(uid, shared, r.id, personal, targetId, srcImgCount)
+                        if (copiedSlots > 0) {
+                            target.update(
                                 mapOf(
-                                    "userId" to uid,
-                                    "mimeType" to "image/jpeg",
-                                    "imageBase64" to b64,
-                                    "createdAt" to FieldValue.serverTimestamp(),
+                                    "hasImage" to true,
+                                    "imageCount" to copiedSlots,
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )
                             ).await()
+                            copiedCount++
                         }
-                    }
-                    copiedCount++
-                } else if (r.hasImage && !personal.collection("receiptImages").document(targetId).get().await().exists()) {
-                    val imgSnap = shared.collection("receiptImages").document(r.id).get().await()
-                    val b64 = imgSnap.getString("imageBase64")
-                    if (!b64.isNullOrBlank() && b64.length <= 650_000) {
-                        personal.collection("receiptImages").document(targetId).set(
-                            mapOf(
-                                "userId" to uid,
-                                "mimeType" to "image/jpeg",
-                                "imageBase64" to b64,
-                                "createdAt" to FieldValue.serverTimestamp(),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        ).await()
-                        target.update(mapOf("hasImage" to true, "updatedAt" to FieldValue.serverTimestamp())).await()
-                        copiedCount++
                     }
                 }
             }
@@ -508,7 +486,8 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
         defaultGroceryTargets: List<String>,
         defaultTransitTargets: List<String> = emptyList(),
         defaultPrescriptionTargets: List<String> = emptyList(),
-        defaultMiscTargets: List<String> = emptyList()
+        defaultMiscTargets: List<String> = emptyList(),
+        defaultWarrantyTargets: List<String> = emptyList()
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/settings/preferences"
         return try {
@@ -518,6 +497,7 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
             val cleanTransit = defaultTransitTargets.filter { it.isNotBlank() }.distinct().take(15)
             val cleanPrescription = defaultPrescriptionTargets.filter { it.isNotBlank() }.distinct().take(15)
             val cleanMisc = defaultMiscTargets.filter { it.isNotBlank() }.distinct().take(15)
+            val cleanWarranty = defaultWarrantyTargets.filter { it.isNotBlank() }.distinct().take(15)
             val docRef = db.collection("users").document(uid).collection("settings").document("preferences")
             docPath = docRef.path
             val exists = docRef.get().await().exists()
@@ -529,6 +509,7 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
                         "defaultTransitTargets" to cleanTransit,
                         "defaultPrescriptionTargets" to cleanPrescription,
                         "defaultMiscTargets" to cleanMisc,
+                        "defaultWarrantyTargets" to cleanWarranty,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -541,6 +522,7 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
                         "defaultTransitTargets" to cleanTransit,
                         "defaultPrescriptionTargets" to cleanPrescription,
                         "defaultMiscTargets" to cleanMisc,
+                        "defaultWarrantyTargets" to cleanWarranty,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -594,7 +576,8 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
             val docRef = rootDoc.collection("receipts").document()
             docPath = docRef.path
             val encodedImage = encodeValidatedJpeg(imageBytes)
-            val finalReceipt = receipt.copy(hasImage = encodedImage != null)
+            val finalCount = if (encodedImage != null) 1 else 0
+            val finalReceipt = receipt.copy(hasImage = finalCount > 0, imageCount = finalCount)
             if (encodedImage != null && imageBytes != null) {
                 val imgRef = rootDoc.collection("receiptImages").document(docRef.id)
                 val batch = db.batch()
@@ -679,7 +662,7 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
 
     suspend fun addReceiptToDestinations(
         receipt: Receipt,
-        imageBytes: ByteArray?,
+        imageBytesList: List<ByteArray>,
         destination: SaveDestination,
         sourceVehicleScopeHouseholdId: String? = null
     ): Result<String> {
@@ -691,7 +674,9 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
 
             val targetHouseholds = destination.householdIds.filter { it.isNotBlank() }.distinct()
             val canPersonal = destination.saveToPersonal || targetHouseholds.isEmpty()
-            val encodedImage = encodeValidatedJpeg(imageBytes)
+            val validPhotos = imageBytesList.take(MAX_RECEIPT_PHOTOS).mapNotNull { bytes ->
+                encodeValidatedJpeg(bytes)?.let { b64 -> bytes to b64 }
+            }
             // Generate a single shared document ID so all selected vaults stay linked and deduplicated
             val docId = db.collection("users").document(uid).collection("receipts").document().id
             val batch = db.batch()
@@ -702,17 +687,19 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
                 val docRef = rootDoc.collection("receipts").document(docId)
                 docPath = docRef.path
                 val finalReceipt = receipt.copy(
-                    hasImage = encodedImage != null,
+                    hasImage = validPhotos.isNotEmpty(),
+                    imageCount = validPhotos.size,
                     groupIds = if (targetHhId == null) groupIds.distinct().take(20) else emptyList()
                 )
                 batch.set(docRef, finalReceipt.toCreateMap(uid))
-                if (encodedImage != null) {
+                validPhotos.forEachIndexed { idx, (_, encoded) ->
+                    val slotDocId = receiptImageDocId(docId, idx)
                     batch.set(
-                        rootDoc.collection("receiptImages").document(docId),
+                        rootDoc.collection("receiptImages").document(slotDocId),
                         mapOf(
                             "userId" to uid,
                             "mimeType" to "image/jpeg",
-                            "imageBase64" to encodedImage,
+                            "imageBase64" to encoded,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -740,12 +727,13 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
             }
             batch.commit().await()
 
-            if (encodedImage != null && imageBytes != null) {
+            validPhotos.forEachIndexed { idx, (rawBytes, _) ->
+                val slotDocId = receiptImageDocId(docId, idx)
                 for (hhId in targetHouseholds) {
-                    imageCache.put(cacheKey(uid, hhId, docId), imageBytes)
+                    imageCache.put(cacheKey(uid, hhId, slotDocId), rawBytes)
                 }
                 if (canPersonal) {
-                    imageCache.put(cacheKey(uid, null, docId), imageBytes)
+                    imageCache.put(cacheKey(uid, null, slotDocId), rawBytes)
                 }
             }
             Result.success(docId)
@@ -776,18 +764,27 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
             val docRef = targetRoot.collection("receipts").document(targetDocId)
             docPath = docRef.path
 
-            val resolvedBytes = imageBytes ?: if (receipt.hasImage) {
-                getReceiptImage(receipt.id, householdId = sourceHouseholdId).getOrNull()
-            } else null
-            val encodedImage = encodeValidatedJpeg(resolvedBytes)
+            val sourceImages: List<ByteArray> = if (imageBytes != null) {
+                listOf(imageBytes)
+            } else if (receipt.effectiveImageCount > 0) {
+                getReceiptImages(receipt.id, receipt.effectiveImageCount, householdId = sourceHouseholdId)
+                    .getOrDefault(emptyList())
+            } else emptyList()
+            val validPhotos = sourceImages.take(MAX_RECEIPT_PHOTOS).mapNotNull { bytes ->
+                encodeValidatedJpeg(bytes)?.let { b64 -> bytes to b64 }
+            }
 
             val preservedPersonalGroups = if (targetHouseholdId == null) {
                 personalGroupIds ?: (existingSnap?.get("groupIds") as? List<*>)?.filterIsInstance<String>().orEmpty()
             } else {
                 emptyList()
             }
+            val existingImgCount = existingSnap?.getLong("imageCount")?.toInt()
+                ?: if (existingSnap?.getBoolean("hasImage") == true) 1 else 0
+            val finalImgCount = maxOf(validPhotos.size, existingImgCount).coerceIn(0, MAX_RECEIPT_PHOTOS)
             val finalReceipt = receipt.copy(
-                hasImage = encodedImage != null || receipt.hasImage || (existingSnap?.getBoolean("hasImage") == true),
+                hasImage = finalImgCount > 0,
+                imageCount = finalImgCount,
                 groupIds = preservedPersonalGroups.distinct().take(20)
             )
             val batch = db.batch()
@@ -796,15 +793,15 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
             } else {
                 batch.set(docRef, finalReceipt.toCreateMap(uid))
             }
-            if (encodedImage != null) {
-                val imgRef = targetRoot.collection("receiptImages").document(targetDocId)
+            validPhotos.forEachIndexed { idx, (_, encoded) ->
+                val imgRef = targetRoot.collection("receiptImages").document(receiptImageDocId(targetDocId, idx))
                 val imgExists = imgRef.get().await().exists()
                 if (imgExists) {
                     batch.update(
                         imgRef,
                         mapOf(
                             "mimeType" to "image/jpeg",
-                            "imageBase64" to encodedImage,
+                            "imageBase64" to encoded,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -814,7 +811,7 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
                         mapOf(
                             "userId" to uid,
                             "mimeType" to "image/jpeg",
-                            "imageBase64" to encodedImage,
+                            "imageBase64" to encoded,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -830,8 +827,8 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
                 }
             }
             batch.commit().await()
-            if (encodedImage != null && resolvedBytes != null) {
-                imageCache.put(cacheKey(uid, targetHouseholdId, targetDocId), resolvedBytes)
+            validPhotos.forEachIndexed { idx, (rawBytes, _) ->
+                imageCache.put(cacheKey(uid, targetHouseholdId, receiptImageDocId(targetDocId, idx)), rawBytes)
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -844,8 +841,8 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
 
     suspend fun updateReceipt(
         receipt: Receipt,
-        newImageBytes: ByteArray? = null,
-        removeImage: Boolean = false,
+        updatedPhotos: List<ByteArray>? = null,
+        photosChanged: Boolean = false,
         householdId: String? = null,
         allHouseholdIds: List<String> = emptyList()
     ): Result<Int> {
@@ -857,58 +854,69 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
             require(receipt.total in 0.0..100000.0) { "Total must be between $0 and $100,000." }
             val rootDoc = scopeDoc(uid, householdId)
             val docRef = rootDoc.collection("receipts").document(receipt.id)
-            val imgRef = rootDoc.collection("receiptImages").document(receipt.id)
             docPath = docRef.path
 
-            val encodedNewImage = encodeValidatedJpeg(newImageBytes)
-            when {
-                encodedNewImage != null && newImageBytes != null -> {
-                    val imgExists = imgRef.get().await().exists()
-                    val finalReceipt = receipt.copy(hasImage = true)
-                    val batch = db.batch()
-                    batch.update(docRef, finalReceipt.toUpdateMap())
-                    if (imgExists) {
-                        batch.update(
-                            imgRef,
-                            mapOf(
-                                "mimeType" to "image/jpeg",
-                                "imageBase64" to encodedNewImage,
-                                "updatedAt" to FieldValue.serverTimestamp()
+            val validUpdatedPhotos = if (photosChanged) {
+                updatedPhotos.orEmpty().take(MAX_RECEIPT_PHOTOS).mapNotNull { bytes ->
+                    encodeValidatedJpeg(bytes)?.let { b64 -> bytes to b64 }
+                }
+            } else null
+
+            if (validUpdatedPhotos != null) {
+                val finalCount = validUpdatedPhotos.size
+                val finalReceipt = receipt.copy(hasImage = finalCount > 0, imageCount = finalCount)
+                val batch = db.batch()
+                batch.update(docRef, finalReceipt.toUpdateMap())
+                // Write contiguous slots 0..n-1 and delete any leftover tail slots up to MAX_RECEIPT_PHOTOS - 1
+                for (slot in 0 until MAX_RECEIPT_PHOTOS) {
+                    val slotDocId = receiptImageDocId(receipt.id, slot)
+                    val imgRef = rootDoc.collection("receiptImages").document(slotDocId)
+                    if (slot < validUpdatedPhotos.size) {
+                        val (_, encoded) = validUpdatedPhotos[slot]
+                        val exists = imgRef.get().await().exists()
+                        if (exists) {
+                            batch.update(
+                                imgRef,
+                                mapOf(
+                                    "mimeType" to "image/jpeg",
+                                    "imageBase64" to encoded,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
                             )
-                        )
+                        } else {
+                            batch.set(
+                                imgRef,
+                                mapOf(
+                                    "userId" to uid,
+                                    "mimeType" to "image/jpeg",
+                                    "imageBase64" to encoded,
+                                    "createdAt" to FieldValue.serverTimestamp(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
                     } else {
-                        batch.set(
-                            imgRef,
-                            mapOf(
-                                "userId" to uid,
-                                "mimeType" to "image/jpeg",
-                                "imageBase64" to encodedNewImage,
-                                "createdAt" to FieldValue.serverTimestamp(),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
+                        batch.delete(imgRef)
                     }
-                    batch.commit().await()
-                    imageCache.put(cacheKey(uid, householdId, receipt.id), newImageBytes)
                 }
-                removeImage -> {
-                    val finalReceipt = receipt.copy(hasImage = false)
-                    val batch = db.batch()
-                    batch.update(docRef, finalReceipt.toUpdateMap())
-                    batch.delete(imgRef)
-                    batch.commit().await()
-                    imageCache.remove(cacheKey(uid, householdId, receipt.id))
+                batch.commit().await()
+                for (slot in 0 until MAX_RECEIPT_PHOTOS) {
+                    val slotDocId = receiptImageDocId(receipt.id, slot)
+                    if (slot < validUpdatedPhotos.size) {
+                        imageCache.put(cacheKey(uid, householdId, slotDocId), validUpdatedPhotos[slot].first)
+                    } else {
+                        imageCache.remove(cacheKey(uid, householdId, slotDocId))
+                    }
                 }
-                else -> {
-                    docRef.update(receipt.toUpdateMap()).await()
-                }
+            } else {
+                docRef.update(receipt.toUpdateMap()).await()
             }
 
-            // Auto-sync edits & photo changes to all other vaults that contain this receipt
+            // Auto-sync edits & multi-photo changes to all other vaults that contain this receipt
             var syncedSiblingCount = 0
             val siblingScopes: List<String?> = (listOf<String?>(null) + allHouseholdIds.distinct())
                 .filter { it != householdId }
-            var lazySourceBytes: ByteArray? = null
+            var lazySourcePhotos: List<ByteArray>? = null
             var lazySourceFetched = false
 
             for (siblingHhId in siblingScopes) {
@@ -917,7 +925,6 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
                     val targetSnap = resolveTargetReceiptDoc(siblingRoot, receipt) ?: continue
                     val targetDocId = targetSnap.id
                     val targetDocRef = siblingRoot.collection("receipts").document(targetDocId)
-                    val targetImgRef = siblingRoot.collection("receiptImages").document(targetDocId)
 
                     val preservedGroups = if (siblingHhId == null) {
                         (targetSnap.get("groupIds") as? List<*>)?.filterIsInstance<String>().orEmpty()
@@ -926,64 +933,92 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
                     }
 
                     val batch = db.batch()
-                    var finalHasImage = when {
-                        encodedNewImage != null -> true
-                        removeImage -> false
-                        else -> receipt.hasImage || (targetSnap.getBoolean("hasImage") == true)
+                    var finalImageCount = when {
+                        validUpdatedPhotos != null -> validUpdatedPhotos.size
+                        else -> maxOf(
+                            receipt.effectiveImageCount,
+                            targetSnap.getLong("imageCount")?.toInt()
+                                ?: if (targetSnap.getBoolean("hasImage") == true) 1 else 0
+                        ).coerceIn(0, MAX_RECEIPT_PHOTOS)
                     }
 
-                    if (encodedNewImage != null && newImageBytes != null) {
-                        val imgExists = targetImgRef.get().await().exists()
-                        if (imgExists) {
-                            batch.update(
-                                targetImgRef,
-                                mapOf(
-                                    "mimeType" to "image/jpeg",
-                                    "imageBase64" to encodedNewImage,
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
-                            )
-                        } else {
-                            batch.set(
-                                targetImgRef,
-                                mapOf(
-                                    "userId" to uid,
-                                    "mimeType" to "image/jpeg",
-                                    "imageBase64" to encodedNewImage,
-                                    "createdAt" to FieldValue.serverTimestamp(),
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
-                            )
+                    if (validUpdatedPhotos != null) {
+                        for (slot in 0 until MAX_RECEIPT_PHOTOS) {
+                            val slotDocId = receiptImageDocId(targetDocId, slot)
+                            val targetImgRef = siblingRoot.collection("receiptImages").document(slotDocId)
+                            if (slot < validUpdatedPhotos.size) {
+                                val (rawBytes, encoded) = validUpdatedPhotos[slot]
+                                val exists = targetImgRef.get().await().exists()
+                                if (exists) {
+                                    batch.update(
+                                        targetImgRef,
+                                        mapOf(
+                                            "mimeType" to "image/jpeg",
+                                            "imageBase64" to encoded,
+                                            "updatedAt" to FieldValue.serverTimestamp()
+                                        )
+                                    )
+                                } else {
+                                    batch.set(
+                                        targetImgRef,
+                                        mapOf(
+                                            "userId" to uid,
+                                            "mimeType" to "image/jpeg",
+                                            "imageBase64" to encoded,
+                                            "createdAt" to FieldValue.serverTimestamp(),
+                                            "updatedAt" to FieldValue.serverTimestamp()
+                                        )
+                                    )
+                                }
+                                imageCache.put(cacheKey(uid, siblingHhId, slotDocId), rawBytes)
+                            } else {
+                                batch.delete(targetImgRef)
+                                imageCache.remove(cacheKey(uid, siblingHhId, slotDocId))
+                            }
                         }
-                        imageCache.put(cacheKey(uid, siblingHhId, targetDocId), newImageBytes)
-                    } else if (removeImage) {
-                        batch.delete(targetImgRef)
-                        imageCache.remove(cacheKey(uid, siblingHhId, targetDocId))
-                    } else if (receipt.hasImage && !targetImgRef.get().await().exists()) {
-                        // Heal missing photo in sibling vault automatically
-                        if (!lazySourceFetched) {
-                            lazySourceBytes = getReceiptImage(receipt.id, householdId = householdId).getOrNull()
-                            lazySourceFetched = true
-                        }
-                        val fillEncoded = encodeValidatedJpeg(lazySourceBytes)
-                        if (fillEncoded != null && lazySourceBytes != null) {
-                            batch.set(
-                                targetImgRef,
-                                mapOf(
-                                    "userId" to uid,
-                                    "mimeType" to "image/jpeg",
-                                    "imageBase64" to fillEncoded,
-                                    "createdAt" to FieldValue.serverTimestamp(),
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
-                            )
-                            imageCache.put(cacheKey(uid, siblingHhId, targetDocId), lazySourceBytes)
-                            finalHasImage = true
+                    } else if (receipt.effectiveImageCount > 0) {
+                        val siblingCount = targetSnap.getLong("imageCount")?.toInt()
+                            ?: if (targetSnap.getBoolean("hasImage") == true) 1 else 0
+                        if (siblingCount < receipt.effectiveImageCount) {
+                            // Heal missing photo slots in sibling vault automatically
+                            if (!lazySourceFetched) {
+                                lazySourcePhotos = getReceiptImages(
+                                    receipt.id,
+                                    receipt.effectiveImageCount,
+                                    householdId = householdId
+                                ).getOrDefault(emptyList())
+                                lazySourceFetched = true
+                            }
+                            val healList = lazySourcePhotos.orEmpty()
+                            healList.forEachIndexed { slot, rawBytes ->
+                                val slotDocId = receiptImageDocId(targetDocId, slot)
+                                val targetImgRef = siblingRoot.collection("receiptImages").document(slotDocId)
+                                if (!targetImgRef.get().await().exists()) {
+                                    val encoded = encodeValidatedJpeg(rawBytes)
+                                    if (encoded != null) {
+                                        batch.set(
+                                            targetImgRef,
+                                            mapOf(
+                                                "userId" to uid,
+                                                "mimeType" to "image/jpeg",
+                                                "imageBase64" to encoded,
+                                                "createdAt" to FieldValue.serverTimestamp(),
+                                                "updatedAt" to FieldValue.serverTimestamp()
+                                            )
+                                        )
+                                        imageCache.put(cacheKey(uid, siblingHhId, slotDocId), rawBytes)
+                                    }
+                                }
+                            }
+                            if (healList.isNotEmpty()) {
+                                finalImageCount = healList.size.coerceIn(0, MAX_RECEIPT_PHOTOS)
+                            }
                         }
                     }
 
                     val syncedReceipt = receipt.copy(
-                        hasImage = finalHasImage,
+                        hasImage = finalImageCount > 0,
+                        imageCount = finalImageCount,
                         groupIds = preservedGroups.distinct().take(20)
                     )
                     batch.update(targetDocRef, syncedReceipt.toUpdateMap())
@@ -1015,15 +1050,18 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun getReceiptImage(receiptId: String, householdId: String? = null): Result<ByteArray?> {
-        if (receiptId.isBlank()) return Result.success(null)
+    suspend fun getReceiptImage(receiptId: String, householdId: String? = null): Result<ByteArray?> =
+        getReceiptImageByDocId(receiptId, householdId)
+
+    private suspend fun getReceiptImageByDocId(docId: String, householdId: String? = null): Result<ByteArray?> {
+        if (docId.isBlank()) return Result.success(null)
         val uidPreview = auth.currentUser?.uid ?: "unauthenticated"
-        val key = cacheKey(uidPreview, householdId, receiptId)
+        val key = cacheKey(uidPreview, householdId, docId)
         imageCache.get(key)?.let { return Result.success(it) }
-        var docPath = "${scopePath(uidPreview, householdId)}/receiptImages/$receiptId"
+        var docPath = "${scopePath(uidPreview, householdId)}/receiptImages/$docId"
         return try {
             val uid = requireUserId()
-            val imgRef = scopeDoc(uid, householdId).collection("receiptImages").document(receiptId)
+            val imgRef = scopeDoc(uid, householdId).collection("receiptImages").document(docId)
             docPath = imgRef.path
             val snap = imgRef.get().await()
             val b64 = snap.getString("imageBase64")
@@ -1031,7 +1069,7 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
                 Result.success(null)
             } else {
                 val bytes = Base64.decode(b64, Base64.DEFAULT)
-                imageCache.put(cacheKey(uid, householdId, receiptId), bytes)
+                imageCache.put(cacheKey(uid, householdId, docId), bytes)
                 Result.success(bytes)
             }
         } catch (e: CancellationException) {
@@ -1042,6 +1080,66 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun getReceiptImages(
+        receiptId: String,
+        imageCount: Int,
+        householdId: String? = null
+    ): Result<List<ByteArray>> {
+        if (receiptId.isBlank()) return Result.success(emptyList())
+        val slots = imageCount.coerceIn(0, MAX_RECEIPT_PHOTOS)
+        if (slots == 0) return Result.success(emptyList())
+        return try {
+            val photos = coroutineScope {
+                (0 until slots).map { slot ->
+                    async {
+                        val docId = receiptImageDocId(receiptId, slot)
+                        getReceiptImageByDocId(docId, householdId).getOrNull()
+                    }
+                }.awaitAll()
+            }.filterNotNull()
+            Result.success(photos)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun copyReceiptImagesBetweenScopes(
+        uid: String,
+        sourceRoot: DocumentReference,
+        sourceReceiptId: String,
+        targetRoot: DocumentReference,
+        targetReceiptId: String,
+        count: Int
+    ): Int {
+        var copied = 0
+        for (slot in 0 until count.coerceIn(0, MAX_RECEIPT_PHOTOS)) {
+            val srcId = receiptImageDocId(sourceReceiptId, slot)
+            val dstId = receiptImageDocId(targetReceiptId, slot)
+            val dstRef = targetRoot.collection("receiptImages").document(dstId)
+            if (dstRef.get().await().exists()) {
+                copied++
+                continue
+            }
+            val srcSnap = sourceRoot.collection("receiptImages").document(srcId).get().await()
+            val b64 = srcSnap.getString("imageBase64")
+            if (!b64.isNullOrBlank() && b64.length <= 650_000) {
+                dstRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "mimeType" to "image/jpeg",
+                        "imageBase64" to b64,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                copied++
+            }
+        }
+        return copied
+    }
+
     suspend fun deleteReceipt(receiptId: String, householdId: String? = null): Result<Unit> {
         var docPath = "${scopePath(auth.currentUser?.uid ?: "unauthenticated", householdId)}/receipts/$receiptId"
         return try {
@@ -1049,13 +1147,16 @@ class ReceiptRepository(private val db: FirebaseFirestore) {
             require(receiptId.isNotBlank()) { "Receipt ID is missing." }
             val rootDoc = scopeDoc(uid, householdId)
             val docRef = rootDoc.collection("receipts").document(receiptId)
-            val imgRef = rootDoc.collection("receiptImages").document(receiptId)
             docPath = docRef.path
             val batch = db.batch()
             batch.delete(docRef)
-            batch.delete(imgRef)
+            for (slot in 0 until MAX_RECEIPT_PHOTOS) {
+                batch.delete(rootDoc.collection("receiptImages").document(receiptImageDocId(receiptId, slot)))
+            }
             batch.commit().await()
-            imageCache.remove(cacheKey(uid, householdId, receiptId))
+            for (slot in 0 until MAX_RECEIPT_PHOTOS) {
+                imageCache.remove(cacheKey(uid, householdId, receiptImageDocId(receiptId, slot)))
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

@@ -7,8 +7,9 @@
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
         "merchantName": { "type": "string", "description": "Store or fuel station name." },
-        "receiptType": { "type": "string", "enum": ["GAS", "GROCERY", "TRANSIT", "PRESCRIPTION", "MISC"] },
+        "receiptType": { "type": "string", "enum": ["GAS", "GROCERY", "TRANSIT", "PRESCRIPTION", "MISC", "WARRANTY"] },
         "customCategory": { "type": "string", "description": "Optional user-defined category label for MISC receipts." },
+        "prescriptionCategory": { "type": "string", "enum": ["", "PHARMACY", "EYE_CARE"], "description": "Optional sub-category for PRESCRIPTION receipts (Pharmacy or Eye Care)." },
         "purchaseDate": { "type": "string", "format": "date" },
         "subtotal": { "type": "number" },
         "tax": { "type": "number" },
@@ -35,7 +36,13 @@
         "provinceState": { "type": "string", "description": "Province or state code/name." },
         "country": { "type": "string", "description": "Country name or code." },
         "distanceTraveled": { "type": "number", "description": "Manual trip distance traveled in receipt distanceUnit (optional)." },
-        "hasImage": { "type": "boolean", "description": "Whether a compressed JPEG copy of the receipt is stored in receiptImages." },
+        "hasImage": { "type": "boolean", "description": "Whether at least one compressed JPEG copy of the receipt is stored in receiptImages." },
+        "imageCount": { "type": "integer", "description": "Total number of saved receipt photos (0-5). Slot 0 uses receiptId; slots 1-4 use receiptId__slot." },
+        "warrantyMonths": { "type": "integer", "description": "Warranty duration in months (0-1200; 0 if non-warranty or lifetime)." },
+        "warrantyLifetime": { "type": "boolean", "description": "Whether the product has a lifetime warranty." },
+        "warrantyExpiryDate": { "type": "string", "description": "Warranty expiration date (YYYY-MM-DD) or empty string." },
+        "warrantyProduct": { "type": "string", "description": "Product or item name covered by the warranty." },
+        "warrantySerial": { "type": "string", "description": "Serial or model number for the warrantied product." },
         "groupIds": { "type": "array", "description": "Optional list (max 20) of personal VaultGroup document IDs assigned to this receipt." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server last-updated timestamp via FieldValue.serverTimestamp()." }
@@ -200,6 +207,7 @@
         "defaultTransitTargets": { "type": "array", "description": "Optional destination tokens ('SHARED', 'PERSONAL', or 'GROUP:<id>') pre-selected for Transit receipts." },
         "defaultPrescriptionTargets": { "type": "array", "description": "Optional destination tokens ('SHARED', 'PERSONAL', or 'GROUP:<id>') pre-selected for Prescription receipts." },
         "defaultMiscTargets": { "type": "array", "description": "Optional destination tokens ('SHARED', 'PERSONAL', or 'GROUP:<id>') pre-selected for Miscellaneous receipts." },
+        "defaultWarrantyTargets": { "type": "array", "description": "Optional destination tokens ('SHARED', 'PERSONAL', or 'GROUP:<id>') pre-selected for Warranty receipts." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

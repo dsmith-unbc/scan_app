@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.ai.ReceiptOcrService
 import com.example.data.CardProfile
 import com.example.data.Household
+import com.example.data.MAX_RECEIPT_PHOTOS
+import com.example.data.PrescriptionCategory
 import com.example.data.Receipt
 import com.example.data.ReceiptRepository
 import com.example.data.ReceiptType
@@ -17,6 +19,9 @@ import com.example.data.TARGET_PERSONAL
 import com.example.data.UserPreferences
 import com.example.data.VaultGroup
 import com.example.data.Vehicle
+import com.example.data.WarrantyStatus
+import com.example.data.computeWarrantyExpiryDate
+import com.example.data.evaluateWarrantyStatus
 import com.example.data.householdTargetToken
 import com.example.data.resolveSaveDestination
 import com.example.data.sanitizeCardLast4
@@ -79,7 +84,21 @@ enum class ReceiptFilter(val label: String) {
     GROCERY("Grocery"),
     TRANSIT("Transit"),
     PRESCRIPTION("Prescriptions"),
+    WARRANTY("Warranties"),
     MISC("Misc")
+}
+
+enum class PrescriptionSubFilter(val label: String) {
+    ALL("All"),
+    PHARMACY("Pharmacy"),
+    EYE_CARE("Eye Care")
+}
+
+enum class WarrantySortMode(val label: String) {
+    EXPIRY("Expiry Date"),
+    DATE("Purchase Date"),
+    MERCHANT("Product / Store"),
+    BUYER("Person")
 }
 
 enum class GasSortMode(val label: String) {
@@ -137,7 +156,7 @@ class SnapLedgerViewModel(
     private val previewCards = MutableStateFlow<List<CardProfile>>(emptyList())
     private val previewGroups = MutableStateFlow<List<VaultGroup>>(emptyList())
     private val previewPrefs = MutableStateFlow(UserPreferences(userId = "preview"))
-    private val previewImages = mutableMapOf<String, ByteArray>()
+    private val previewImages = mutableMapOf<String, List<ByteArray>>()
 
     private val _selectedVaultId = MutableStateFlow<String?>(null)
     private var hasUserSelectedVault = false
@@ -346,6 +365,12 @@ class SnapLedgerViewModel(
     private val _prescriptionSortMode = MutableStateFlow(PrescriptionSortMode.YEAR)
     val prescriptionSortMode: StateFlow<PrescriptionSortMode> = _prescriptionSortMode.asStateFlow()
 
+    private val _prescriptionSubFilter = MutableStateFlow(PrescriptionSubFilter.ALL)
+    val prescriptionSubFilter: StateFlow<PrescriptionSubFilter> = _prescriptionSubFilter.asStateFlow()
+
+    private val _warrantySortMode = MutableStateFlow(WarrantySortMode.EXPIRY)
+    val warrantySortMode: StateFlow<WarrantySortMode> = _warrantySortMode.asStateFlow()
+
     private val _miscSortMode = MutableStateFlow(MiscSortMode.DATE)
     val miscSortMode: StateFlow<MiscSortMode> = _miscSortMode.asStateFlow()
 
@@ -391,6 +416,14 @@ class SnapLedgerViewModel(
 
     fun selectPrescriptionSortMode(mode: PrescriptionSortMode) {
         _prescriptionSortMode.value = mode
+    }
+
+    fun selectPrescriptionSubFilter(subFilter: PrescriptionSubFilter) {
+        _prescriptionSubFilter.value = subFilter
+    }
+
+    fun selectWarrantySortMode(mode: WarrantySortMode) {
+        _warrantySortMode.value = mode
     }
 
     fun selectMiscSortMode(mode: MiscSortMode) {
@@ -492,6 +525,35 @@ class SnapLedgerViewModel(
                 _messages.tryEmit("Could not attach photo. Please try a different image.")
             }
             onResult(bytes)
+        }
+    }
+
+    fun scanExtraPhotoForAppend(
+        context: Context,
+        imageUri: Uri,
+        onResult: (Result<Receipt>) -> Unit
+    ) {
+        if ((isPreviewMode || repository == null) && !ocrService.hasCustomApiKey()) {
+            onResult(
+                Result.failure(
+                    IllegalStateException("AI OCR requires signing in with Google or adding your Gemini API key in Settings & About.")
+                )
+            )
+            return
+        }
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            try {
+                val extracted = enrichWithCardProfile(ocrService.analyzeReceiptImage(appContext, imageUri))
+                onResult(Result.success(extracted))
+            } catch (e: TimeoutCancellationException) {
+                onResult(Result.failure(IllegalStateException("AI scan timed out. Photo is still attached.")))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Extra photo AI OCR failed", e)
+                onResult(Result.failure(e))
+            }
         }
     }
 
@@ -673,7 +735,8 @@ class SnapLedgerViewModel(
         groceryTargets: List<String>,
         transitTargets: List<String> = emptyList(),
         prescriptionTargets: List<String> = emptyList(),
-        miscTargets: List<String> = emptyList()
+        miscTargets: List<String> = emptyList(),
+        warrantyTargets: List<String> = emptyList()
     ) {
         val repo = repository
         if (isPreviewMode || repo == null) {
@@ -682,7 +745,8 @@ class SnapLedgerViewModel(
                 defaultGroceryTargets = groceryTargets,
                 defaultTransitTargets = transitTargets,
                 defaultPrescriptionTargets = prescriptionTargets,
-                defaultMiscTargets = miscTargets
+                defaultMiscTargets = miscTargets,
+                defaultWarrantyTargets = warrantyTargets
             )
             _messages.tryEmit("Default scan destinations saved (preview)")
             return
@@ -693,7 +757,8 @@ class SnapLedgerViewModel(
                 defaultGroceryTargets = groceryTargets,
                 defaultTransitTargets = transitTargets,
                 defaultPrescriptionTargets = prescriptionTargets,
-                defaultMiscTargets = miscTargets
+                defaultMiscTargets = miscTargets,
+                defaultWarrantyTargets = warrantyTargets
             )
             res.onSuccess {
                 _messages.tryEmit("Default scan destinations saved")
@@ -739,10 +804,14 @@ class SnapLedgerViewModel(
         }.toSet()
     }
 
-    suspend fun loadReceiptImage(receiptId: String): ByteArray? {
+    suspend fun loadReceiptImage(receiptId: String): ByteArray? =
+        loadReceiptImages(receiptId, 1).firstOrNull()
+
+    suspend fun loadReceiptImages(receiptId: String, imageCount: Int): List<ByteArray> {
         val repo = repository
-        if (isPreviewMode || repo == null) return previewImages[receiptId]
-        return repo.getReceiptImage(receiptId, householdId = currentHouseholdId()).getOrNull()
+        if (isPreviewMode || repo == null) return previewImages[receiptId].orEmpty()
+        return repo.getReceiptImages(receiptId, imageCount, householdId = currentHouseholdId())
+            .getOrDefault(emptyList())
     }
 
     fun startBatchImport(context: Context, uris: List<Uri>) {
@@ -846,8 +915,8 @@ class SnapLedgerViewModel(
     fun saveBatchItem(
         localId: String,
         receipt: Receipt,
-        newImageBytes: ByteArray?,
-        removeImage: Boolean,
+        updatedPhotos: List<ByteArray>,
+        photosChanged: Boolean,
         saveDestination: SaveDestination? = null,
         additionalCopyScopes: Set<String?> = emptySet(),
         onSaved: () -> Unit
@@ -862,24 +931,26 @@ class SnapLedgerViewModel(
             validHouseholdIds = validHhSet,
             activeHouseholdId = hhId
         )
+        val effectivePhotos: List<ByteArray> = when {
+            photosChanged -> updatedPhotos.take(MAX_RECEIPT_PHOTOS)
+            updatedPhotos.isNotEmpty() -> updatedPhotos.take(MAX_RECEIPT_PHOTOS)
+            existingItem?.imageBytes != null -> listOf(existingItem.imageBytes)
+            else -> emptyList()
+        }
         val repo = repository
         if (isPreviewMode || repo == null) {
             val docId = if (isNewDoc) "preview_rcpt_${UUID.randomUUID().toString().take(8)}" else receipt.id
-            val finalBytes = when {
-                removeImage -> null
-                newImageBytes != null -> newImageBytes
-                else -> existingItem?.imageBytes
+            if (photosChanged || effectivePhotos.isNotEmpty()) {
+                if (effectivePhotos.isEmpty()) previewImages.remove(docId)
+                else previewImages[docId] = effectivePhotos
             }
-            if (removeImage) {
-                previewImages.remove(docId)
-            } else if (finalBytes != null) {
-                previewImages[docId] = finalBytes
-            }
+            val savedCount = previewImages[docId]?.size ?: receipt.effectiveImageCount
             val savedReceipt = receipt.copy(
                 id = docId,
                 userId = "preview",
                 groupIds = dest.personalGroupIds,
-                hasImage = if (removeImage) false else (finalBytes != null || receipt.hasImage)
+                hasImage = savedCount > 0,
+                imageCount = savedCount
             )
             previewReceipts.value = if (isNewDoc) {
                 listOf(savedReceipt) + previewReceipts.value
@@ -891,7 +962,7 @@ class SnapLedgerViewModel(
                     item.copy(
                         status = BatchItemStatus.SAVED,
                         receipt = savedReceipt,
-                        imageBytes = finalBytes,
+                        imageBytes = effectivePhotos.firstOrNull(),
                         errorMessage = null
                     )
                 } else item
@@ -904,10 +975,9 @@ class SnapLedgerViewModel(
             _isSaving.value = true
             var syncedSiblings = 0
             val result: Result<String> = if (isNewDoc) {
-                val imgToSave = if (removeImage) null else (newImageBytes ?: existingItem?.imageBytes)
                 repo.addReceiptToDestinations(
                     receipt = receipt,
-                    imageBytes = imgToSave,
+                    imageBytesList = effectivePhotos,
                     destination = dest,
                     sourceVehicleScopeHouseholdId = hhId
                 )
@@ -915,21 +985,21 @@ class SnapLedgerViewModel(
                 val updatedReceipt = if (hhId == null) receipt.copy(groupIds = dest.personalGroupIds) else receipt
                 val updateRes = repo.updateReceipt(
                     receipt = updatedReceipt,
-                    newImageBytes = newImageBytes,
-                    removeImage = removeImage,
+                    updatedPhotos = if (photosChanged) effectivePhotos else null,
+                    photosChanged = photosChanged,
                     householdId = hhId,
                     allHouseholdIds = allHhIds
                 )
                 syncedSiblings = updateRes.getOrNull() ?: 0
                 if (updateRes.isSuccess && additionalCopyScopes.isNotEmpty()) {
-                    val imgBytesForCopy = if (removeImage) null else (newImageBytes ?: existingItem?.imageBytes)
                     val receiptForCopy = updatedReceipt.copy(
-                        hasImage = if (removeImage) false else (imgBytesForCopy != null || updatedReceipt.hasImage)
+                        hasImage = effectivePhotos.isNotEmpty() || (!photosChanged && updatedReceipt.hasImage),
+                        imageCount = if (photosChanged) effectivePhotos.size else maxOf(effectivePhotos.size, updatedReceipt.effectiveImageCount)
                     )
                     for (targetHh in additionalCopyScopes.filter { it != hhId }) {
                         repo.copyExistingReceiptToScope(
                             receipt = receiptForCopy,
-                            imageBytes = imgBytesForCopy,
+                            imageBytes = effectivePhotos.firstOrNull(),
                             targetHouseholdId = targetHh,
                             sourceHouseholdId = hhId,
                             personalGroupIds = if (targetHh == null && dest.personalGroupIds.isNotEmpty()) dest.personalGroupIds else null
@@ -940,21 +1010,18 @@ class SnapLedgerViewModel(
             }
             _isSaving.value = false
             result.onSuccess { docId ->
-                val finalBytes = when {
-                    removeImage -> null
-                    newImageBytes != null -> newImageBytes
-                    else -> existingItem?.imageBytes
-                }
+                val finalCount = if (photosChanged) effectivePhotos.size else maxOf(effectivePhotos.size, receipt.effectiveImageCount)
                 val savedReceipt = receipt.copy(
                     id = docId,
-                    hasImage = if (removeImage) false else (finalBytes != null || receipt.hasImage)
+                    hasImage = finalCount > 0,
+                    imageCount = finalCount
                 )
                 _batchItems.value = _batchItems.value.map { item ->
                     if (item.localId == localId) {
                         item.copy(
                             status = BatchItemStatus.SAVED,
                             receipt = savedReceipt,
-                            imageBytes = finalBytes,
+                            imageBytes = effectivePhotos.firstOrNull(),
                             errorMessage = null
                         )
                     } else item
@@ -994,12 +1061,14 @@ class SnapLedgerViewModel(
                     activeHouseholdId = null
                 )
                 val docId = if (rec.id.isBlank()) "preview_rcpt_${UUID.randomUUID().toString().take(8)}" else rec.id
-                if (item.imageBytes != null) previewImages[docId] = item.imageBytes
+                if (item.imageBytes != null) previewImages[docId] = listOf(item.imageBytes)
+                val savedCount = if (item.imageBytes != null) 1 else rec.effectiveImageCount
                 val savedRec = rec.copy(
                     id = docId,
                     userId = "preview",
                     groupIds = dest.personalGroupIds,
-                    hasImage = item.imageBytes != null || rec.hasImage
+                    hasImage = savedCount > 0,
+                    imageCount = savedCount
                 )
                 previewReceipts.value = if (rec.id.isBlank()) {
                     listOf(savedRec) + previewReceipts.value
@@ -1025,28 +1094,31 @@ class SnapLedgerViewModel(
                     validHouseholdIds = validHhSet,
                     activeHouseholdId = hhId
                 )
+                val photos = listOfNotNull(item.imageBytes)
                 val res = if (rec.id.isBlank()) {
                     repo.addReceiptToDestinations(
                         receipt = rec,
-                        imageBytes = item.imageBytes,
+                        imageBytesList = photos,
                         destination = dest,
                         sourceVehicleScopeHouseholdId = hhId
                     )
                 } else {
                     repo.updateReceipt(
                         receipt = rec,
-                        newImageBytes = item.imageBytes,
+                        updatedPhotos = photos.takeIf { it.isNotEmpty() },
+                        photosChanged = photos.isNotEmpty(),
                         householdId = hhId,
                         allHouseholdIds = allHhIds
                     ).map { rec.id }
                 }
                 res.onSuccess { docId ->
                     saved++
+                    val savedCount = if (photos.isNotEmpty()) photos.size else rec.effectiveImageCount
                     _batchItems.value = _batchItems.value.map { cur ->
                         if (cur.localId == item.localId) {
                             cur.copy(
                                 status = BatchItemStatus.SAVED,
-                                receipt = rec.copy(id = docId, hasImage = item.imageBytes != null || rec.hasImage)
+                                receipt = rec.copy(id = docId, hasImage = savedCount > 0, imageCount = savedCount)
                             )
                         } else cur
                     }
@@ -1123,8 +1195,8 @@ class SnapLedgerViewModel(
     fun saveReceipt(
         receipt: Receipt,
         isNew: Boolean,
-        newImageBytes: ByteArray? = null,
-        removeImage: Boolean = false,
+        updatedPhotos: List<ByteArray> = emptyList(),
+        photosChanged: Boolean = false,
         saveDestination: SaveDestination? = null,
         additionalCopyScopes: Set<String?> = emptySet(),
         onSaved: () -> Unit
@@ -1137,19 +1209,22 @@ class SnapLedgerViewModel(
             validHouseholdIds = validHhSet,
             activeHouseholdId = hhId
         )
+        val cleanPhotos = updatedPhotos.take(MAX_RECEIPT_PHOTOS)
         val repo = repository
         if (isPreviewMode || repo == null) {
             val isNewDoc = isNew || receipt.id.isBlank()
             val docId = if (isNewDoc) "preview_rcpt_${UUID.randomUUID().toString().take(8)}" else receipt.id
-            when {
-                removeImage -> previewImages.remove(docId)
-                newImageBytes != null -> previewImages[docId] = newImageBytes
+            if (photosChanged || isNewDoc) {
+                if (cleanPhotos.isEmpty()) previewImages.remove(docId)
+                else previewImages[docId] = cleanPhotos
             }
+            val savedCount = previewImages[docId]?.size ?: receipt.effectiveImageCount
             val savedReceipt = receipt.copy(
                 id = docId,
                 userId = "preview",
                 groupIds = dest.personalGroupIds,
-                hasImage = if (removeImage) false else (newImageBytes != null || previewImages.containsKey(docId) || receipt.hasImage)
+                hasImage = savedCount > 0,
+                imageCount = savedCount
             )
             previewReceipts.value = if (isNewDoc) {
                 listOf(savedReceipt) + previewReceipts.value
@@ -1167,7 +1242,7 @@ class SnapLedgerViewModel(
             val result: Result<Unit> = if (isNew || receipt.id.isBlank()) {
                 repo.addReceiptToDestinations(
                     receipt = receipt,
-                    imageBytes = if (removeImage) null else newImageBytes,
+                    imageBytesList = cleanPhotos,
                     destination = dest,
                     sourceVehicleScopeHouseholdId = hhId
                 ).map { Unit }
@@ -1179,20 +1254,22 @@ class SnapLedgerViewModel(
                 }
                 val updateRes = repo.updateReceipt(
                     receipt = updatedReceipt,
-                    newImageBytes = newImageBytes,
-                    removeImage = removeImage,
+                    updatedPhotos = if (photosChanged) cleanPhotos else null,
+                    photosChanged = photosChanged,
                     householdId = hhId,
                     allHouseholdIds = allHhIds
                 )
                 syncedSiblings = updateRes.getOrNull() ?: 0
                 if (updateRes.isSuccess && additionalCopyScopes.isNotEmpty()) {
+                    val savedCount = if (photosChanged) cleanPhotos.size else maxOf(cleanPhotos.size, updatedReceipt.effectiveImageCount)
                     val receiptForCopy = updatedReceipt.copy(
-                        hasImage = if (removeImage) false else (newImageBytes != null || updatedReceipt.hasImage)
+                        hasImage = savedCount > 0,
+                        imageCount = savedCount
                     )
                     for (targetHhId in additionalCopyScopes.filter { it != hhId }) {
                         val copyRes = repo.copyExistingReceiptToScope(
                             receipt = receiptForCopy,
-                            imageBytes = if (removeImage) null else newImageBytes,
+                            imageBytes = null,
                             targetHouseholdId = targetHhId,
                             sourceHouseholdId = hhId,
                             personalGroupIds = if (targetHhId == null && dest.personalGroupIds.isNotEmpty()) dest.personalGroupIds else null
@@ -1350,6 +1427,8 @@ class SnapLedgerViewModel(
         groupFilterId: String? = null,
         transitSort: TransitSortMode = TransitSortMode.DATE,
         prescriptionSort: PrescriptionSortMode = PrescriptionSortMode.YEAR,
+        prescriptionSubFilter: PrescriptionSubFilter = PrescriptionSubFilter.ALL,
+        warrantySort: WarrantySortMode = WarrantySortMode.EXPIRY,
         miscSort: MiscSortMode = MiscSortMode.DATE,
         miscCategoryFilter: String? = null
     ): List<Receipt> {
@@ -1362,7 +1441,13 @@ class SnapLedgerViewModel(
                 ReceiptFilter.GROCERY -> r.parsedType == ReceiptType.GROCERY
                 ReceiptFilter.TRANSIT -> r.parsedType == ReceiptType.TRANSIT
                 ReceiptFilter.PRESCRIPTION -> r.parsedType == ReceiptType.PRESCRIPTION
+                ReceiptFilter.WARRANTY -> r.parsedType == ReceiptType.WARRANTY
                 ReceiptFilter.MISC -> r.parsedType == ReceiptType.MISC
+            }
+            val rxSubOk = filter != ReceiptFilter.PRESCRIPTION || when (prescriptionSubFilter) {
+                PrescriptionSubFilter.ALL -> true
+                PrescriptionSubFilter.PHARMACY -> r.parsedPrescriptionCategory == PrescriptionCategory.PHARMACY
+                PrescriptionSubFilter.EYE_CARE -> r.parsedPrescriptionCategory == PrescriptionCategory.EYE_CARE
             }
             val miscCatOk = filter != ReceiptFilter.MISC ||
                 miscCategoryFilter.isNullOrBlank() ||
@@ -1372,6 +1457,9 @@ class SnapLedgerViewModel(
                 r.purchaseDate.contains(q) ||
                 r.notes.lowercase().contains(q) ||
                 r.customCategory.lowercase().contains(q) ||
+                r.prescriptionCategory.lowercase().contains(q) ||
+                r.warrantyProduct.lowercase().contains(q) ||
+                r.warrantySerial.lowercase().contains(q) ||
                 r.fuelGrade.lowercase().contains(q) ||
                 r.region.lowercase().contains(q) ||
                 r.provinceState.lowercase().contains(q) ||
@@ -1382,7 +1470,7 @@ class SnapLedgerViewModel(
                 r.cardLast4.contains(q) ||
                 r.season.label.lowercase().contains(q) ||
                 r.lineItems.any { it.name.lowercase().contains(q) }
-            groupOk && typeOk && miscCatOk && queryOk
+            groupOk && typeOk && rxSubOk && miscCatOk && queryOk
         }
 
         return when (filter) {
@@ -1450,6 +1538,32 @@ class SnapLedgerViewModel(
                 )
                 PrescriptionSortMode.BUYER -> filtered.sortedWith(
                     compareBy<Receipt> { it.buyerInitials.ifBlank { "zzz" }.lowercase() }.thenByDescending { it.purchaseDate }
+                )
+            }
+            ReceiptFilter.WARRANTY -> when (warrantySort) {
+                WarrantySortMode.EXPIRY -> filtered.sortedWith(
+                    compareBy<Receipt> {
+                        when (evaluateWarrantyStatus(it)) {
+                            WarrantyStatus.EXPIRING_SOON -> 0
+                            WarrantyStatus.ACTIVE -> 1
+                            WarrantyStatus.LIFETIME -> 2
+                            WarrantyStatus.EXPIRED -> 3
+                        }
+                    }.thenBy { r ->
+                        if (r.warrantyLifetime) "9999-12-31"
+                        else r.warrantyExpiryDate.ifBlank {
+                            computeWarrantyExpiryDate(r.purchaseDate, r.warrantyMonths).ifBlank { "9999-12-30" }
+                        }
+                    }
+                )
+                WarrantySortMode.DATE -> filtered.sortedByDescending { it.purchaseDate }
+                WarrantySortMode.MERCHANT -> filtered.sortedWith(
+                    compareBy<Receipt> { it.warrantyProduct.ifBlank { it.merchantName }.lowercase() }
+                        .thenByDescending { it.purchaseDate }
+                )
+                WarrantySortMode.BUYER -> filtered.sortedWith(
+                    compareBy<Receipt> { it.buyerInitials.ifBlank { "zzz" }.lowercase() }
+                        .thenByDescending { it.purchaseDate }
                 )
             }
             ReceiptFilter.MISC -> when (miscSort) {

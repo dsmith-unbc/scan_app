@@ -70,6 +70,7 @@ private enum class ExportScope(val label: String) {
     GROCERY("Grocery Only"),
     TRANSIT("Transit Only"),
     PRESCRIPTION("Prescriptions Only"),
+    WARRANTY("Warranties Only"),
     MISC("Misc Only")
 }
 
@@ -105,6 +106,7 @@ fun ExportScreen(
                 ExportScope.GROCERY -> r.parsedType == ReceiptType.GROCERY
                 ExportScope.TRANSIT -> r.parsedType == ReceiptType.TRANSIT
                 ExportScope.PRESCRIPTION -> r.parsedType == ReceiptType.PRESCRIPTION
+                ExportScope.WARRANTY -> r.parsedType == ReceiptType.WARRANTY
                 ExportScope.MISC -> r.parsedType == ReceiptType.MISC
             }
             val rangeOk = cutoffDate == null || r.purchaseDate >= cutoffDate
@@ -114,6 +116,7 @@ fun ExportScreen(
 
     val gasCount = remember(filteredReceipts) { filteredReceipts.count { it.parsedType == ReceiptType.GAS } }
     val rxCount = remember(filteredReceipts) { filteredReceipts.count { it.parsedType == ReceiptType.PRESCRIPTION } }
+    val warrantyCount = remember(filteredReceipts) { filteredReceipts.count { it.parsedType == ReceiptType.WARRANTY } }
     val miscCount = remember(filteredReceipts) { filteredReceipts.count { it.parsedType == ReceiptType.MISC } }
     val lineItemCount = remember(filteredReceipts) {
         filteredReceipts
@@ -164,7 +167,7 @@ fun ExportScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Generate formatted 7-sheet .xlsx workbooks ready for Excel or Sheets",
+                        text = "Generate formatted 8-sheet .xlsx workbooks ready for Excel or Sheets",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -200,7 +203,7 @@ fun ExportScreen(
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "7-sheet Excel Workbook (.xlsx)",
+                                    text = "8-sheet Excel Workbook (.xlsx)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.72f)
                                 )
@@ -209,13 +212,13 @@ fun ExportScreen(
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            PreviewStat("Receipts", "${filteredReceipts.size}", Modifier.weight(1f))
+                            PreviewStat("Total", "${filteredReceipts.size}", Modifier.weight(1f))
                             PreviewStat("Gas", "$gasCount", Modifier.weight(1f))
                             PreviewStat("Rx", "$rxCount", Modifier.weight(1f))
+                            PreviewStat("Warr.", "$warrantyCount", Modifier.weight(1f))
                             PreviewStat("Misc", "$miscCount", Modifier.weight(1f))
-                            PreviewStat("Items", "$lineItemCount", Modifier.weight(1f))
                         }
 
                         Row(
@@ -324,11 +327,15 @@ fun ExportScreen(
                         )
                         SheetBullet(
                             "Sheet 6: Prescriptions (Tax)",
-                            "Tax year, pharmacy/clinic, patient/buyer, card last 4, subtotal, tax & total paid for tax filing"
+                            "Tax year, Pharmacy / Eye Care category, clinic, patient/buyer, card last 4, subtotal, tax & total paid"
                         )
                         SheetBullet(
                             "Sheet 7: Miscellaneous",
                             "Custom category, merchant/payee, year, buyer, card last 4, location, notes & totals"
+                        )
+                        SheetBullet(
+                            "Sheet 8: Warranties",
+                            "Purchase date, store, product, serial/model #, term, expiry date, coverage status, photos & totals"
                         )
                     }
                 }

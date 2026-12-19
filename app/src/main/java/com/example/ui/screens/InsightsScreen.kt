@@ -25,8 +25,10 @@ import androidx.compose.material.icons.rounded.DirectionsTransit
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingBasket
 import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -52,19 +54,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.FuelUnit
+import com.example.data.PrescriptionCategory
 import com.example.data.Receipt
 import com.example.data.ReceiptType
+import com.example.data.WarrantyStatus
+import com.example.data.evaluateWarrantyStatus
 import com.example.data.formatCurrency
 import com.example.data.formatFuelPrice
 import com.example.data.formatFuelVolume
 import com.example.data.formatMonthLabel
 import com.example.data.formatMonthYearLabel
 import com.example.ui.LedgerUiState
+import com.example.ui.theme.EyeCareIndigo
 import com.example.ui.theme.FuelAmber
+import com.example.ui.theme.FuelAmberSoft
 import com.example.ui.theme.GrocerySage
 import com.example.ui.theme.MiscSlate
 import com.example.ui.theme.RxViolet
 import com.example.ui.theme.TransitBlue
+import com.example.ui.theme.WarrantyTeal
+import com.example.ui.theme.WarrantyTealDark
+import com.example.ui.theme.WarrantyTealSoft
 import com.example.ui.theme.monoAmountStyle
 
 private enum class GasLocationDimension(val label: String) {
@@ -102,9 +112,10 @@ private data class MonthlySpendPoint(
     val grocery: Double,
     val transit: Double,
     val rx: Double,
+    val warranty: Double,
     val misc: Double
 ) {
-    val total: Double get() = gas + grocery + transit + rx + misc
+    val total: Double get() = gas + grocery + transit + rx + warranty + misc
 }
 
 @Composable
@@ -121,13 +132,18 @@ fun InsightsScreen(
     val groceryReceipts = remember(receipts) { receipts.filter { it.parsedType == ReceiptType.GROCERY } }
     val transitReceipts = remember(receipts) { receipts.filter { it.parsedType == ReceiptType.TRANSIT } }
     val rxReceipts = remember(receipts) { receipts.filter { it.parsedType == ReceiptType.PRESCRIPTION } }
+    val warrantyReceipts = remember(receipts) { receipts.filter { it.parsedType == ReceiptType.WARRANTY } }
     val miscReceipts = remember(receipts) { receipts.filter { it.parsedType == ReceiptType.MISC } }
+
+    val pharmacyRxReceipts = remember(rxReceipts) { rxReceipts.filter { it.parsedPrescriptionCategory == PrescriptionCategory.PHARMACY } }
+    val eyeCareRxReceipts = remember(rxReceipts) { rxReceipts.filter { it.parsedPrescriptionCategory == PrescriptionCategory.EYE_CARE } }
 
     val totalSpend = remember(receipts) { receipts.sumOf { it.total } }
     val gasSpend = remember(gasReceipts) { gasReceipts.sumOf { it.total } }
     val grocerySpend = remember(groceryReceipts) { groceryReceipts.sumOf { it.total } }
     val transitSpend = remember(transitReceipts) { transitReceipts.sumOf { it.total } }
     val rxSpend = remember(rxReceipts) { rxReceipts.sumOf { it.total } }
+    val warrantySpend = remember(warrantyReceipts) { warrantyReceipts.sumOf { it.total } }
     val miscSpend = remember(miscReceipts) { miscReceipts.sumOf { it.total } }
 
     val totalLiters = remember(gasReceipts) { gasReceipts.sumOf { it.volumeInLiters } }
@@ -256,6 +272,7 @@ fun InsightsScreen(
                     grocery = list.filter { it.parsedType == ReceiptType.GROCERY }.sumOf { it.total },
                     transit = list.filter { it.parsedType == ReceiptType.TRANSIT }.sumOf { it.total },
                     rx = list.filter { it.parsedType == ReceiptType.PRESCRIPTION }.sumOf { it.total },
+                    warranty = list.filter { it.parsedType == ReceiptType.WARRANTY }.sumOf { it.total },
                     misc = list.filter { it.parsedType == ReceiptType.MISC }.sumOf { it.total }
                 )
             }
@@ -299,7 +316,7 @@ fun InsightsScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Gas, grocery, transit, Rx & misc across ${receipts.size} receipts",
+                        text = "Gas, grocery, transit, Rx, warranties & misc across ${receipts.size} receipts",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -324,7 +341,7 @@ fun InsightsScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "Scan or add receipts to compare fuel prices by region, seasonal grocery spend, transit providers, annual Rx tax totals, and miscellaneous categories.",
+                                text = "Scan or add receipts to compare fuel prices by region, seasonal grocery spend, transit providers, annual Rx & eye care tax totals, warranties, and miscellaneous categories.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -351,7 +368,8 @@ fun InsightsScreen(
                             val grocerySweep = if (totalSpend > 0.0) (grocerySpend / totalSpend * 360.0).toFloat() else 0f
                             val transitSweep = if (totalSpend > 0.0) (transitSpend / totalSpend * 360.0).toFloat() else 0f
                             val rxSweep = if (totalSpend > 0.0) (rxSpend / totalSpend * 360.0).toFloat() else 0f
-                            val miscSweep = if (totalSpend > 0.0) (360f - gasSweep - grocerySweep - transitSweep - rxSweep).coerceAtLeast(0f) else 0f
+                            val warrantySweep = if (totalSpend > 0.0) (warrantySpend / totalSpend * 360.0).toFloat() else 0f
+                            val miscSweep = if (totalSpend > 0.0) (360f - gasSweep - grocerySweep - transitSweep - rxSweep - warrantySweep).coerceAtLeast(0f) else 0f
                             val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                             Box(
                                 modifier = Modifier.size(124.dp),
@@ -422,6 +440,18 @@ fun InsightsScreen(
                                             )
                                             angle += rxSweep
                                         }
+                                        if (warrantySweep > 0f) {
+                                            drawArc(
+                                                color = WarrantyTeal,
+                                                startAngle = angle,
+                                                sweepAngle = warrantySweep,
+                                                useCenter = false,
+                                                topLeft = topLeft,
+                                                size = arcSize,
+                                                style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+                                            )
+                                            angle += warrantySweep
+                                        }
                                         if (miscSweep > 0f) {
                                             drawArc(
                                                 color = MiscSlate,
@@ -475,9 +505,17 @@ fun InsightsScreen(
                                 if (rxReceipts.isNotEmpty()) {
                                     LegendItem(
                                         color = RxViolet,
-                                        label = "Prescriptions (Tax)",
+                                        label = "Prescriptions & Eye Care",
                                         value = formatCurrency(rxSpend),
                                         sub = "${rxReceipts.size} receipts"
+                                    )
+                                }
+                                if (warrantyReceipts.isNotEmpty()) {
+                                    LegendItem(
+                                        color = WarrantyTeal,
+                                        label = "Warranties",
+                                        value = formatCurrency(warrantySpend),
+                                        sub = "${warrantyReceipts.size} receipts"
                                     )
                                 }
                                 if (miscReceipts.isNotEmpty()) {
@@ -799,7 +837,40 @@ fun InsightsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Icon(Icons.Rounded.Medication, contentDescription = null, tint = RxViolet, modifier = Modifier.size(20.dp))
-                                    Text("Prescriptions by Tax Year", style = MaterialTheme.typography.titleMedium)
+                                    Text("Prescriptions & Eye Care by Tax Year", style = MaterialTheme.typography.titleMedium)
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = RxViolet.copy(alpha = 0.08f),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Icon(Icons.Rounded.Medication, contentDescription = null, tint = RxViolet, modifier = Modifier.size(14.dp))
+                                                Text("Pharmacy", style = MaterialTheme.typography.labelSmall, color = RxViolet)
+                                            }
+                                            Text(formatCurrency(pharmacyRxReceipts.sumOf { it.total }), style = monoAmountStyle(14f, FontWeight.Bold), color = RxViolet)
+                                            Text("${pharmacyRxReceipts.size} ${if (pharmacyRxReceipts.size == 1) "receipt" else "receipts"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = EyeCareIndigo.copy(alpha = 0.08f),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Icon(Icons.Rounded.Visibility, contentDescription = null, tint = EyeCareIndigo, modifier = Modifier.size(14.dp))
+                                                Text("Eye Care", style = MaterialTheme.typography.labelSmall, color = EyeCareIndigo)
+                                            }
+                                            Text(formatCurrency(eyeCareRxReceipts.sumOf { it.total }), style = monoAmountStyle(14f, FontWeight.Bold), color = EyeCareIndigo)
+                                            Text("${eyeCareRxReceipts.size} ${if (eyeCareRxReceipts.size == 1) "receipt" else "receipts"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
                                 }
                                 rxByYear.forEach { yr ->
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -815,7 +886,7 @@ fun InsightsScreen(
                                                     fontWeight = FontWeight.Medium
                                                 )
                                                 Text(
-                                                    text = "${yr.visits} ${if (yr.visits == 1) "prescription" else "prescriptions"}",
+                                                    text = "${yr.visits} ${if (yr.visits == 1) "receipt" else "receipts"}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -835,6 +906,79 @@ fun InsightsScreen(
                                                 .clip(CircleShape)
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Warranty Coverage Overview
+                if (warrantyReceipts.isNotEmpty()) {
+                    val statuses = warrantyReceipts.map { evaluateWarrantyStatus(it) }
+                    val activeCount = statuses.count { it == WarrantyStatus.ACTIVE }
+                    val expiringCount = statuses.count { it == WarrantyStatus.EXPIRING_SOON }
+                    val lifetimeCount = statuses.count { it == WarrantyStatus.LIFETIME }
+                    val expiredCount = statuses.count { it == WarrantyStatus.EXPIRED }
+                    val protectedCount = activeCount + expiringCount + lifetimeCount
+                    val coveredFraction = (protectedCount.toFloat() / warrantyReceipts.size.toFloat()).coerceIn(0f, 1f)
+
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 1.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("insights_warranty_overview_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Shield, contentDescription = null, tint = WarrantyTeal, modifier = Modifier.size(20.dp))
+                                        Text("Warranty Coverage Overview", style = MaterialTheme.typography.titleMedium)
+                                    }
+                                    Text(
+                                        text = formatCurrency(warrantySpend),
+                                        style = monoAmountStyle(15f, FontWeight.Bold),
+                                        color = WarrantyTealDark
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    WarrantyStatMiniTile("Active", activeCount, WarrantyTealSoft, WarrantyTealDark, Modifier.weight(1f))
+                                    WarrantyStatMiniTile("Expiring", expiringCount, FuelAmberSoft, FuelAmber, Modifier.weight(1f))
+                                    WarrantyStatMiniTile("Lifetime", lifetimeCount, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, Modifier.weight(1f))
+                                    WarrantyStatMiniTile("Expired", expiredCount, MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.weight(1f))
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Currently Covered", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("$protectedCount of ${warrantyReceipts.size} items", style = MaterialTheme.typography.labelSmall, color = WarrantyTealDark, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { coveredFraction },
+                                        color = WarrantyTeal,
+                                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                            .clip(CircleShape)
+                                    )
                                 }
                             }
                         }
@@ -949,10 +1093,11 @@ fun InsightsScreen(
                                             ) {
                                                 val totalH = (monthTotal / maxMonth).toFloat() * size.height
                                                 val miscH = if (monthTotal > 0) (point.misc / monthTotal).toFloat() * totalH else 0f
+                                                val warrantyH = if (monthTotal > 0) (point.warranty / monthTotal).toFloat() * totalH else 0f
                                                 val rxH = if (monthTotal > 0) (point.rx / monthTotal).toFloat() * totalH else 0f
                                                 val transitH = if (monthTotal > 0) (point.transit / monthTotal).toFloat() * totalH else 0f
                                                 val grocH = if (monthTotal > 0) (point.grocery / monthTotal).toFloat() * totalH else 0f
-                                                val gasH = (totalH - grocH - transitH - rxH - miscH).coerceAtLeast(0f)
+                                                val gasH = (totalH - grocH - transitH - rxH - warrantyH - miscH).coerceAtLeast(0f)
                                                 val cr = CornerRadius(4.dp.toPx(), 4.dp.toPx())
                                                 var yBottom = size.height
                                                 if (miscH > 0f) {
@@ -963,6 +1108,15 @@ fun InsightsScreen(
                                                         cornerRadius = cr
                                                     )
                                                     yBottom -= miscH
+                                                }
+                                                if (warrantyH > 0f) {
+                                                    drawRoundRect(
+                                                        color = WarrantyTeal,
+                                                        topLeft = Offset(0f, yBottom - warrantyH),
+                                                        size = Size(size.width, warrantyH.coerceAtLeast(3f)),
+                                                        cornerRadius = cr
+                                                    )
+                                                    yBottom -= warrantyH
                                                 }
                                                 if (rxH > 0f) {
                                                     drawRoundRect(
@@ -1180,6 +1334,30 @@ private fun KpiMiniCard(
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
             Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(value, style = monoAmountStyle(18f, FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+@Composable
+private fun WarrantyStatMiniTile(
+    label: String,
+    count: Int,
+    bgColor: Color,
+    fgColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = bgColor,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(count.toString(), style = monoAmountStyle(16f, FontWeight.Bold), color = fgColor)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = fgColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

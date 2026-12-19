@@ -9,6 +9,7 @@ import com.google.firebase.firestore.ServerTimestamp
 import java.security.SecureRandom
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.pow
@@ -16,12 +17,18 @@ import kotlin.math.roundToLong
 
 const val LITERS_PER_US_GALLON = 3.785411784
 const val KM_PER_MILE = 1.609344
+const val MAX_RECEIPT_PHOTOS = 5
+const val WARRANTY_EXPIRING_SOON_DAYS = 60L
+
+fun receiptImageDocId(receiptId: String, slotIndex: Int): String =
+    if (slotIndex <= 0) receiptId else "${receiptId}__${slotIndex}"
 
 enum class ReceiptType(val wireValue: String, val displayLabel: String) {
     GAS("GAS", "Gas"),
     GROCERY("GROCERY", "Grocery"),
     TRANSIT("TRANSIT", "Transit"),
     PRESCRIPTION("PRESCRIPTION", "Prescriptions"),
+    WARRANTY("WARRANTY", "Warranties"),
     MISC("MISC", "Misc");
 
     companion object {
@@ -29,6 +36,32 @@ enum class ReceiptType(val wireValue: String, val displayLabel: String) {
             entries.firstOrNull { it.wireValue.equals(raw, ignoreCase = true) } ?: GROCERY
     }
 }
+
+enum class PrescriptionCategory(val wireValue: String, val displayLabel: String) {
+    PHARMACY("PHARMACY", "Pharmacy"),
+    EYE_CARE("EYE_CARE", "Eye Care");
+
+    companion object {
+        /** Legacy blank prescriptionCategory values default to PHARMACY for filtering/display. */
+        fun fromWire(raw: String?): PrescriptionCategory =
+            if (raw.equals(EYE_CARE.wireValue, ignoreCase = true)) EYE_CARE else PHARMACY
+    }
+}
+
+enum class WarrantyStatus(val label: String) {
+    ACTIVE("Active"),
+    EXPIRING_SOON("Expiring Soon"),
+    EXPIRED("Expired"),
+    LIFETIME("Lifetime")
+}
+
+val WARRANTY_DURATION_PRESETS: List<Pair<String, Int>> = listOf(
+    "1 yr" to 12,
+    "2 yr" to 24,
+    "3 yr" to 36,
+    "5 yr" to 60,
+    "10 yr" to 120
+)
 
 enum class ReceiptSource(val wireValue: String) {
     AI_SCAN("AI_SCAN"),
@@ -272,6 +305,7 @@ data class UserPreferences(
     val defaultTransitTargets: List<String> = emptyList(),
     val defaultPrescriptionTargets: List<String> = emptyList(),
     val defaultMiscTargets: List<String> = emptyList(),
+    val defaultWarrantyTargets: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -286,6 +320,7 @@ data class UserPreferences(
             ReceiptType.GROCERY -> defaultGroceryTargets
             ReceiptType.TRANSIT -> defaultTransitTargets
             ReceiptType.PRESCRIPTION -> defaultPrescriptionTargets
+            ReceiptType.WARRANTY -> defaultWarrantyTargets
             ReceiptType.MISC -> defaultMiscTargets
         }
         val cleaned = raw.mapNotNull { token ->
@@ -383,8 +418,15 @@ data class Receipt(
     val country: String = "",
     val distanceTraveled: Double = 0.0,
     val hasImage: Boolean = false,
+    val imageCount: Int = 0,
     val groupIds: List<String> = emptyList(),
     val customCategory: String = "",
+    val prescriptionCategory: String = "",
+    val warrantyMonths: Int = 0,
+    val warrantyLifetime: Boolean = false,
+    val warrantyExpiryDate: String = "",
+    val warrantyProduct: String = "",
+    val warrantySerial: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -392,6 +434,16 @@ data class Receipt(
     val parsedSource: ReceiptSource get() = ReceiptSource.fromWire(source)
     val parsedFuelUnit: FuelUnit get() = FuelUnit.fromWire(fuelUnit)
     val parsedDistanceUnit: DistanceUnit get() = DistanceUnit.fromWire(distanceUnit)
+    val parsedPrescriptionCategory: PrescriptionCategory
+        get() = PrescriptionCategory.fromWire(prescriptionCategory)
+    val isEyeCare: Boolean
+        get() = parsedType == ReceiptType.PRESCRIPTION && parsedPrescriptionCategory == PrescriptionCategory.EYE_CARE
+    val effectiveImageCount: Int
+        get() = when {
+            imageCount > 0 -> imageCount.coerceIn(0, MAX_RECEIPT_PHOTOS)
+            hasImage -> 1
+            else -> 0
+        }
 
     /** Effective volume in the receipt's native [parsedFuelUnit]. */
     val effectiveFuelVolume: Double
@@ -490,9 +542,22 @@ data class Receipt(
             "provinceState" to provinceState.trim().take(60),
             "country" to country.trim().take(60),
             "distanceTraveled" to if (parsedType == ReceiptType.GAS) distanceTraveled.coerceIn(0.0, 50000.0).roundCurrency(1) else 0.0,
-            "hasImage" to hasImage,
+            "hasImage" to (hasImage || imageCount > 0),
+            "imageCount" to effectiveImageCount,
             "groupIds" to groupIds.filter { it.isNotBlank() }.distinct().take(20),
             "customCategory" to if (parsedType == ReceiptType.MISC) customCategory.trim().take(60) else "",
+            "prescriptionCategory" to if (parsedType == ReceiptType.PRESCRIPTION) {
+                parsedPrescriptionCategory.wireValue
+            } else "",
+            "warrantyMonths" to if (parsedType == ReceiptType.WARRANTY && !warrantyLifetime) {
+                warrantyMonths.coerceIn(0, 1200)
+            } else 0,
+            "warrantyLifetime" to (parsedType == ReceiptType.WARRANTY && warrantyLifetime),
+            "warrantyExpiryDate" to if (parsedType == ReceiptType.WARRANTY && !warrantyLifetime) {
+                sanitizeOptionalIsoDate(warrantyExpiryDate)
+            } else "",
+            "warrantyProduct" to if (parsedType == ReceiptType.WARRANTY) warrantyProduct.trim().take(120) else "",
+            "warrantySerial" to if (parsedType == ReceiptType.WARRANTY) warrantySerial.trim().take(80) else "",
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -534,9 +599,22 @@ data class Receipt(
             "provinceState" to provinceState.trim().take(60),
             "country" to country.trim().take(60),
             "distanceTraveled" to if (parsedType == ReceiptType.GAS) distanceTraveled.coerceIn(0.0, 50000.0).roundCurrency(1) else 0.0,
-            "hasImage" to hasImage,
+            "hasImage" to (hasImage || imageCount > 0),
+            "imageCount" to effectiveImageCount,
             "groupIds" to groupIds.filter { it.isNotBlank() }.distinct().take(20),
             "customCategory" to if (parsedType == ReceiptType.MISC) customCategory.trim().take(60) else "",
+            "prescriptionCategory" to if (parsedType == ReceiptType.PRESCRIPTION) {
+                parsedPrescriptionCategory.wireValue
+            } else "",
+            "warrantyMonths" to if (parsedType == ReceiptType.WARRANTY && !warrantyLifetime) {
+                warrantyMonths.coerceIn(0, 1200)
+            } else 0,
+            "warrantyLifetime" to (parsedType == ReceiptType.WARRANTY && warrantyLifetime),
+            "warrantyExpiryDate" to if (parsedType == ReceiptType.WARRANTY && !warrantyLifetime) {
+                sanitizeOptionalIsoDate(warrantyExpiryDate)
+            } else "",
+            "warrantyProduct" to if (parsedType == ReceiptType.WARRANTY) warrantyProduct.trim().take(120) else "",
+            "warrantySerial" to if (parsedType == ReceiptType.WARRANTY) warrantySerial.trim().take(80) else "",
             "updatedAt" to FieldValue.serverTimestamp()
         )
     }
@@ -691,6 +769,74 @@ fun sanitizeIsoDate(raw: String?): String {
         if (month in 1..12 && day in 1..31) return trimmed
     }
     return todayIsoDate()
+}
+
+fun sanitizeOptionalIsoDate(raw: String?): String {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return ""
+    if (ISO_DATE_REGEX.matches(trimmed)) {
+        val month = trimmed.substring(5, 7).toIntOrNull() ?: 0
+        val day = trimmed.substring(8, 10).toIntOrNull() ?: 0
+        if (month in 1..12 && day in 1..31) return trimmed
+    }
+    return ""
+}
+
+fun computeWarrantyExpiryDate(purchaseDateIso: String, months: Int): String {
+    if (months <= 0) return ""
+    return try {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+        val base = sdf.parse(sanitizeIsoDate(purchaseDateIso)) ?: return ""
+        val cal = Calendar.getInstance(Locale.US).apply {
+            time = base
+            add(Calendar.MONTH, months.coerceIn(1, 1200))
+        }
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    } catch (_: Exception) {
+        ""
+    }
+}
+
+fun daysUntilWarrantyExpiry(expiryIso: String, todayIso: String = todayIsoDate()): Long? {
+    val clean = sanitizeOptionalIsoDate(expiryIso)
+    if (clean.isEmpty()) return null
+    return try {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+        val expiryMs = sdf.parse(clean)?.time ?: return null
+        val todayMs = sdf.parse(sanitizeIsoDate(todayIso))?.time ?: return null
+        (expiryMs - todayMs) / (24L * 60L * 60L * 1000L)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+fun evaluateWarrantyStatus(receipt: Receipt, todayIso: String = todayIsoDate()): WarrantyStatus {
+    if (receipt.warrantyLifetime) return WarrantyStatus.LIFETIME
+    val effectiveExpiry = receipt.warrantyExpiryDate.ifBlank {
+        computeWarrantyExpiryDate(receipt.purchaseDate, receipt.warrantyMonths)
+    }
+    val daysLeft = daysUntilWarrantyExpiry(effectiveExpiry, todayIso) ?: return WarrantyStatus.ACTIVE
+    return when {
+        daysLeft < 0L -> WarrantyStatus.EXPIRED
+        daysLeft <= WARRANTY_EXPIRING_SOON_DAYS -> WarrantyStatus.EXPIRING_SOON
+        else -> WarrantyStatus.ACTIVE
+    }
+}
+
+fun formatWarrantyTerm(months: Int, isLifetime: Boolean): String {
+    if (isLifetime) return "Lifetime"
+    if (months <= 0) return "No term set"
+    val years = months / 12
+    val remMonths = months % 12
+    return buildString {
+        if (years > 0) {
+            append(if (years == 1) "1 yr" else "$years yrs")
+        }
+        if (remMonths > 0) {
+            if (isNotEmpty()) append(" ")
+            append(if (remMonths == 1) "1 mo" else "$remMonths mos")
+        }
+    }
 }
 
 fun Double.roundCurrency(decimals: Int = 2): Double {

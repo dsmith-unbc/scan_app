@@ -33,6 +33,14 @@ val MiscSlate = Color(0xFF475569)
 val MiscSlateSoft = Color(0xFFE2E8F0)
 val MiscSlateDark = Color(0xFF334155)
 
+val WarrantyTeal = Color(0xFF0F766E)
+val WarrantyTealSoft = Color(0xFFCCFBF1)
+val WarrantyTealDark = Color(0xFF115E59)
+
+val EyeCareIndigo = Color(0xFF0891B2)
+val EyeCareIndigoSoft = Color(0xFFCFFAFE)
+val EyeCareIndigoDark = Color(0xFF155E75)
+
 // Light Surface System
 val WarmPaper = Color(0xFFF6F4EE)
 val PaperWhite = Color(0xFFFFFFFF)

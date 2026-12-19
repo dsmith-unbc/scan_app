@@ -565,3 +565,144 @@ test("Personal vaultGroups, settings preferences, and receipt groupIds enforce o
   );
 });
 
+test("Multi-photo slots, imageCount, EYE_CARE prescriptions, WARRANTY receipts, and defaultWarrantyTargets validate properly", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceBase = aliceDb.collection("users").doc(ALICE_UID);
+  const aliceImgs = aliceBase.collection("receiptImages");
+  const now = new Date(Date.now() - 2000);
+
+  // Extra photo slots (1..4) in receiptImages succeed for owner and are denied to non-owner
+  for (let i = 1; i <= 4; i++) {
+    await assertSucceeds(aliceImgs.doc(`r1__${i}`).set(validReceiptImagePayload()));
+    await assertSucceeds(aliceImgs.doc(`r1__${i}`).get());
+  }
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("receiptImages").doc("r1__1").get());
+
+  // imageCount bounds (0..5 allowed, >5 or wrong type rejected)
+  await assertSucceeds(
+    aliceBase.collection("receipts").doc("r_multi_img").set(
+      validGasReceiptPayload({ hasImage: true, imageCount: 5 })
+    )
+  );
+  await assertFails(
+    aliceBase.collection("receipts").doc("r_img_6").set(
+      validGasReceiptPayload({ hasImage: true, imageCount: 6 })
+    )
+  );
+  await assertFails(
+    aliceBase.collection("receipts").doc("r_img_str").set(
+      validGasReceiptPayload({ hasImage: true, imageCount: "2" })
+    )
+  );
+
+  // PRESCRIPTION with EYE_CARE / PHARMACY / "" allowed; invalid category rejected
+  await assertSucceeds(
+    aliceBase.collection("receipts").doc("r_eye").set(
+      validGasReceiptPayload({
+        merchantName: "Costco Optical",
+        receiptType: "PRESCRIPTION",
+        prescriptionCategory: "EYE_CARE",
+        gallons: 0,
+        pricePerGallon: 0,
+        fuelVolume: 0,
+        pricePerUnit: 0,
+        odometer: 0,
+        distanceTraveled: 0,
+        fuelGrade: "",
+        vehicleId: "",
+        vehicleName: "",
+      })
+    )
+  );
+  await assertSucceeds(
+    aliceBase.collection("receipts").doc("r_eye").update({
+      prescriptionCategory: "PHARMACY",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    aliceBase.collection("receipts").doc("r_bad_rx_cat").set(
+      validGasReceiptPayload({
+        receiptType: "PRESCRIPTION",
+        prescriptionCategory: "DENTAL",
+      })
+    )
+  );
+
+  // WARRANTY receipt create/update/validation
+  await assertSucceeds(
+    aliceBase.collection("receipts").doc("r_warranty").set(
+      validGasReceiptPayload({
+        merchantName: "Best Buy",
+        receiptType: "WARRANTY",
+        warrantyProduct: "Samsung 65\" OLED TV",
+        warrantySerial: "SN-99887766",
+        warrantyMonths: 24,
+        warrantyLifetime: false,
+        warrantyExpiryDate: "2028-12-15",
+        imageCount: 2,
+        gallons: 0,
+        pricePerGallon: 0,
+        fuelVolume: 0,
+        pricePerUnit: 0,
+        odometer: 0,
+        distanceTraveled: 0,
+        fuelGrade: "",
+        vehicleId: "",
+        vehicleName: "",
+      })
+    )
+  );
+  await assertSucceeds(
+    aliceBase.collection("receipts").doc("r_warranty").update({
+      warrantyLifetime: true,
+      warrantyMonths: 0,
+      warrantyExpiryDate: "",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    aliceBase.collection("receipts").doc("r_bad_war_mo").set(
+      validGasReceiptPayload({ receiptType: "WARRANTY", warrantyMonths: 1201 })
+    )
+  );
+  await assertFails(
+    aliceBase.collection("receipts").doc("r_bad_war_date").set(
+      validGasReceiptPayload({ receiptType: "WARRANTY", warrantyExpiryDate: "12/15/2028" })
+    )
+  );
+  await assertFails(
+    aliceBase.collection("receipts").doc("r_bad_war_life").set(
+      validGasReceiptPayload({ receiptType: "WARRANTY", warrantyLifetime: "yes" })
+    )
+  );
+  await assertFails(
+    aliceBase.collection("receipts").doc("r_bad_war_prod").set(
+      validGasReceiptPayload({ receiptType: "WARRANTY", warrantyProduct: "P".repeat(121) })
+    )
+  );
+  await assertFails(
+    aliceBase.collection("receipts").doc("r_bad_war_serial").set(
+      validGasReceiptPayload({ receiptType: "WARRANTY", warrantySerial: "S".repeat(81) })
+    )
+  );
+
+  // UserPreferences defaultWarrantyTargets
+  await assertSucceeds(
+    aliceBase.collection("settings").doc("preferences").set({
+      userId: ALICE_UID,
+      defaultGasTargets: ["SHARED"],
+      defaultGroceryTargets: ["SHARED"],
+      defaultWarrantyTargets: ["PERSONAL", "GROUP:grp_warranty"],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceBase.collection("settings").doc("preferences").update({
+      defaultWarrantyTargets: ["SHARED"],
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});

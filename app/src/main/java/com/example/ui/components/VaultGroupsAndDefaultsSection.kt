@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Medication
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingBasket
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -72,6 +73,7 @@ import com.example.ui.theme.GrocerySage
 import com.example.ui.theme.MiscSlate
 import com.example.ui.theme.RxViolet
 import com.example.ui.theme.TransitBlue
+import com.example.ui.theme.WarrantyTeal
 
 fun vaultGroupColor(colorKey: String): Color = when (colorKey.uppercase()) {
     "AMBER" -> Color(0xFFD97706)
@@ -95,7 +97,8 @@ fun VaultGroupsAndDefaultsSection(
         groceryTargets: List<String>,
         transitTargets: List<String>,
         prescriptionTargets: List<String>,
-        miscTargets: List<String>
+        miscTargets: List<String>,
+        warrantyTargets: List<String>
     ) -> Unit
 ) {
     var showCreateGroupDialog by remember { mutableStateOf(false) }
@@ -140,6 +143,14 @@ fun VaultGroupsAndDefaultsSection(
     val miscSelected = remember(preferences, validHouseholdIds, fallbackHouseholdId, validGroupIds) {
         preferences.targetsForType(
             ReceiptType.MISC,
+            validHouseholdIds,
+            fallbackHouseholdId,
+            validGroupIds
+        )
+    }
+    val warrantySelected = remember(preferences, validHouseholdIds, fallbackHouseholdId, validGroupIds) {
+        preferences.targetsForType(
+            ReceiptType.WARRANTY,
             validHouseholdIds,
             fallbackHouseholdId,
             validGroupIds
@@ -285,7 +296,7 @@ fun VaultGroupsAndDefaultsSection(
                 Text("Default Scan Destinations", style = MaterialTheme.typography.titleMedium)
             }
             Text(
-                text = "Automatically pre-select where newly scanned or batch-imported gas, grocery, transit, prescription, and miscellaneous receipts save. Pick one or multiple destinations — changes save immediately.",
+                text = "Automatically pre-select where newly scanned or batch-imported gas, grocery, transit, prescription, warranty, and miscellaneous receipts save. Pick one or multiple destinations — changes save immediately.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -304,7 +315,8 @@ fun VaultGroupsAndDefaultsSection(
                         grocerySelected.toList(),
                         transitSelected.toList(),
                         prescriptionSelected.toList(),
-                        miscSelected.toList()
+                        miscSelected.toList(),
+                        warrantySelected.toList()
                     )
                 }
             )
@@ -325,7 +337,8 @@ fun VaultGroupsAndDefaultsSection(
                         toggleToken(grocerySelected, token),
                         transitSelected.toList(),
                         prescriptionSelected.toList(),
-                        miscSelected.toList()
+                        miscSelected.toList(),
+                        warrantySelected.toList()
                     )
                 }
             )
@@ -346,7 +359,8 @@ fun VaultGroupsAndDefaultsSection(
                         grocerySelected.toList(),
                         toggleToken(transitSelected, token),
                         prescriptionSelected.toList(),
-                        miscSelected.toList()
+                        miscSelected.toList(),
+                        warrantySelected.toList()
                     )
                 }
             )
@@ -367,7 +381,30 @@ fun VaultGroupsAndDefaultsSection(
                         grocerySelected.toList(),
                         transitSelected.toList(),
                         toggleToken(prescriptionSelected, token),
-                        miscSelected.toList()
+                        miscSelected.toList(),
+                        warrantySelected.toList()
+                    )
+                }
+            )
+
+            HorizontalDivider()
+
+            DefaultTargetGroupRow(
+                title = "Default for Warranties",
+                tagPrefix = "warranty",
+                icon = Icons.Rounded.Shield,
+                tint = WarrantyTeal,
+                selectedTokens = warrantySelected,
+                households = households,
+                vaultGroups = vaultGroups,
+                onToggleToken = { token ->
+                    onSaveDefaults(
+                        gasSelected.toList(),
+                        grocerySelected.toList(),
+                        transitSelected.toList(),
+                        prescriptionSelected.toList(),
+                        miscSelected.toList(),
+                        toggleToken(warrantySelected, token)
                     )
                 }
             )
@@ -388,7 +425,8 @@ fun VaultGroupsAndDefaultsSection(
                         grocerySelected.toList(),
                         transitSelected.toList(),
                         prescriptionSelected.toList(),
-                        toggleToken(miscSelected, token)
+                        toggleToken(miscSelected, token),
+                        warrantySelected.toList()
                     )
                 }
             )
@@ -398,6 +436,7 @@ fun VaultGroupsAndDefaultsSection(
                 grocerySelected.isEmpty() &&
                 transitSelected.isEmpty() &&
                 prescriptionSelected.isEmpty() &&
+                warrantySelected.isEmpty() &&
                 miscSelected.isEmpty()
             ) {
                 Text(

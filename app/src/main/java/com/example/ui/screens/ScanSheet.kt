@@ -170,7 +170,7 @@ fun ScanScreen(
                         text = if (hasCustomApiKey) {
                             "Using your personal Gemini API key"
                         } else {
-                            "Upload a gas, grocery, transit, or Rx receipt"
+                            "Upload a gas, grocery, transit, Rx/eye care, or warranty receipt"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (hasCustomApiKey) {
@@ -311,7 +311,7 @@ fun ScanScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Detects gas vs. grocery receipts and pulls store name, date, fuel gallons & price/gal, itemized groceries, tax, and total.",
+                                text = "Detects gas, grocery, transit, pharmacy/eye care, and warranty receipts — pulling store, date, serial/expiry, fuel volume, itemized lines, tax, and total.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -468,7 +468,7 @@ fun ScanScreen(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Text(
-                                text = "• Lay receipt flat in bright, even light.\n• Capture the store name, date, items/volume, and total in one frame.\n• A compressed copy of each scanned receipt is saved automatically for future review.\n• Use Batch Import to queue up to 15 receipts at once.",
+                                text = "• Lay receipt flat in bright, even light.\n• Capture the store name, date, items/volume, and total in one frame.\n• Attach up to 5 clear photos per receipt in the editor — great for multi-page prescriptions or fading warranties.\n• Use Batch Import to queue up to 15 receipts at once.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
@@ -573,7 +573,7 @@ private fun AnalyzingCard(
     }
 }
 
-private fun createTempReceiptUri(context: Context): Uri {
+internal fun createTempReceiptUri(context: Context): Uri {
     val capturesDir = File(context.cacheDir, "captures").apply { mkdirs() }
     val file = File(capturesDir, "receipt_${System.currentTimeMillis()}.jpg")
     return FileProvider.getUriForFile(

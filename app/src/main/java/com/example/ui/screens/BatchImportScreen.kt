@@ -39,7 +39,9 @@ import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingBasket
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -77,6 +79,8 @@ import com.example.ui.BatchItemStatus
 import com.example.ui.BatchReceiptItem
 import com.example.ui.components.FullScreenReceiptPhotoDialog
 import com.example.ui.components.rememberImageBitmap
+import com.example.ui.theme.EyeCareIndigo
+import com.example.ui.theme.EyeCareIndigoSoft
 import com.example.ui.theme.FuelAmber
 import com.example.ui.theme.FuelAmberSoft
 import com.example.ui.theme.GrocerySage
@@ -87,6 +91,8 @@ import com.example.ui.theme.RxViolet
 import com.example.ui.theme.RxVioletSoft
 import com.example.ui.theme.TransitBlue
 import com.example.ui.theme.TransitBlueSoft
+import com.example.ui.theme.WarrantyTeal
+import com.example.ui.theme.WarrantyTealSoft
 import com.example.ui.theme.monoAmountStyle
 
 @Composable
@@ -372,7 +378,7 @@ fun BatchImportScreen(
     val previewItem = viewingPhotoItem
     if (previewItem != null && previewItem.imageBytes != null) {
         FullScreenReceiptPhotoDialog(
-            imageBytes = previewItem.imageBytes,
+            photos = listOf(previewItem.imageBytes),
             title = previewItem.receipt?.merchantName ?: "Receipt Copy",
             onDismiss = { viewingPhotoItem = null }
         )
@@ -506,7 +512,12 @@ private fun BatchReceiptCard(
                                 val (chipLabel, chipBg, chipFg) = when (receiptType) {
                                     ReceiptType.GAS -> Triple("Gas • Ready", FuelAmberSoft, FuelAmber)
                                     ReceiptType.TRANSIT -> Triple("Transit • Ready", TransitBlueSoft, TransitBlue)
-                                    ReceiptType.PRESCRIPTION -> Triple("Rx • Ready", RxVioletSoft, RxViolet)
+                                    ReceiptType.PRESCRIPTION -> if (receipt.isEyeCare) {
+                                        Triple("Eye Care • Ready", EyeCareIndigoSoft, EyeCareIndigo)
+                                    } else {
+                                        Triple("Rx • Ready", RxVioletSoft, RxViolet)
+                                    }
+                                    ReceiptType.WARRANTY -> Triple("Warranty • Ready", WarrantyTealSoft, WarrantyTeal)
                                     ReceiptType.MISC -> Triple(
                                         "${receipt.customCategory.ifBlank { "Misc" }} • Ready",
                                         MiscSlateSoft,
@@ -593,7 +604,8 @@ private fun BatchReceiptCard(
                                         when (receipt.parsedType) {
                                             ReceiptType.GAS -> Icons.Rounded.LocalGasStation
                                             ReceiptType.TRANSIT -> Icons.Rounded.DirectionsTransit
-                                            ReceiptType.PRESCRIPTION -> Icons.Rounded.Medication
+                                            ReceiptType.PRESCRIPTION -> if (receipt.isEyeCare) Icons.Rounded.Visibility else Icons.Rounded.Medication
+                                            ReceiptType.WARRANTY -> Icons.Rounded.Shield
                                             ReceiptType.MISC -> Icons.Rounded.Category
                                             ReceiptType.GROCERY -> Icons.Rounded.ShoppingBasket
                                         },
@@ -601,7 +613,8 @@ private fun BatchReceiptCard(
                                         tint = when (receipt.parsedType) {
                                             ReceiptType.GAS -> FuelAmber
                                             ReceiptType.TRANSIT -> TransitBlue
-                                            ReceiptType.PRESCRIPTION -> RxViolet
+                                            ReceiptType.PRESCRIPTION -> if (receipt.isEyeCare) EyeCareIndigo else RxViolet
+                                            ReceiptType.WARRANTY -> WarrantyTeal
                                             ReceiptType.MISC -> MiscSlate
                                             ReceiptType.GROCERY -> GrocerySage
                                         },
@@ -627,6 +640,7 @@ private fun BatchReceiptCard(
                                     if (receipt.odometer > 0.0) add("${formatDistance(receipt.odometer, receipt.parsedDistanceUnit)} odo")
                                     if (receipt.distanceTraveled > 0.0) add("${formatDistance(receipt.distanceTraveled, receipt.parsedDistanceUnit)} trip")
                                 } else {
+                                    if (receipt.parsedType == ReceiptType.WARRANTY && receipt.warrantyProduct.isNotBlank()) add(receipt.warrantyProduct)
                                     if (receipt.parsedType == ReceiptType.MISC && receipt.customCategory.isNotBlank()) add(receipt.customCategory)
                                     if (receipt.lineItems.isNotEmpty()) add("${receipt.lineItems.size} items")
                                     if (receipt.buyerInitials.isNotBlank()) add(receipt.buyerInitials)
